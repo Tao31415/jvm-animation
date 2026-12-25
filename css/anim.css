@@ -1,0 +1,16 @@
+/* 共享 keyframes（spec:ui §七）。各面板自己的动画写进自己的 css 文件，不要往这里加。 */
+
+@keyframes flash { 0% { filter: brightness(1.9); } 100% { filter: none; } }
+@keyframes pulse { 50% { filter: brightness(1.9); } }
+@keyframes blink { 50% { opacity: 0; } }
+@keyframes grow { from { height: 0; opacity: .3; } to { opacity: 1; } }
+@keyframes fadebar { 0% { background: var(--hl-bg); } 100% { background: none; } }
+@keyframes push { from { transform: translateY(6px); opacity: .2; } to { transform: none; opacity: 1; } }
+@keyframes pop { from { transform: translateY(-6px); opacity: .2; } to { transform: none; opacity: 1; } }
+
+.wrote { animation: pulse 500ms 1; }
+.grows { animation: grow 260ms ease-out 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0ms !important; transition-duration: 0ms !important; }
+}

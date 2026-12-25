@@ -1,0 +1,53 @@
+/* Tab1 物理内存（容量账）—— 三级台阶 + NMT「描边 reserved vs 实心 committed」（spec:ui §5.1） */
+
+.panel { height: 100%; display: flex; flex-direction: column; }
+
+.phys-head { flex: 0 0 auto; padding: 5px 8px; border-bottom: 1px solid var(--line); background: #10151c; font-size: var(--fs-panel); }
+.phys-head b { color: var(--fg-0); font-weight: normal; border-left: 3px solid var(--accent); padding-left: 5px; }
+.phys-head .pidx { color: var(--hl); margin-left: 8px; }
+.phys-head .cmdline { color: var(--fg-1); margin-left: 6px; font-size: var(--fs-ruler); }
+.phys-head .pid { color: var(--fg-1); font-size: var(--fs-ruler); margin-left: 6px; border: 1px solid #26303b; border-radius: 2px; padding: 0 4px; }
+.phys-head .note { display: block; color: #6d7a8c; margin: 2px 0 0 8px; font-size: var(--fs-ruler); }
+.phys-body { flex: 1; min-height: 0; overflow: auto; padding: 6px 8px 12px; }
+
+/* 三级台阶 */
+.ladder { border: 1px solid #233041; border-radius: 3px; padding: 3px 6px 5px; background: #0e1319; }
+.lx-h { font-size: var(--fs-ruler); color: var(--fg-1); border-bottom: 1px dotted #26303b; padding-bottom: 2px; margin-bottom: 3px; }
+.lx-h::before { content: "▏"; color: var(--accent); }
+.lrow { display: grid; grid-template-columns: 82px 78px 1fr 74px 62px; gap: 7px; align-items: center; font-size: var(--fs-ruler); padding: 1px 0; }
+.lrow .ltier { color: var(--fg-0); }
+.lrow .lkey { color: var(--accent); }
+.lrow .ltrack, .lrow .lz { position: relative; height: 11px; background: #0a0f14; border: 1px solid #26303b; border-radius: 2px; overflow: hidden; }
+.lrow .lfill { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, var(--mem-code), rgba(31, 111, 235, .35)); animation: grow 260ms ease-out 1; }
+.lrow .ltrack::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 39px, #1b232c 39px 40px); }
+.lrow .lz { height: 11px; }
+.lrow .lz i { display: block; height: 100%; background: rgba(227, 179, 65, .5); border-right: 1px solid var(--hl); }
+.lrow .lval { color: #ffd76a; text-align: right; }
+.lrow .lnote { color: #6d7a8c; font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lrow:nth-child(2) .lfill { background: linear-gradient(90deg, var(--mem-mmap), rgba(158, 106, 3, .4)); }
+.lrow:nth-child(3) .lfill { background: linear-gradient(90deg, var(--mem-heap), rgba(46, 160, 67, .4)); }
+.lrow:nth-child(4) .lfill { background: linear-gradient(90deg, var(--mem-meta), rgba(142, 68, 189, .45)); }
+.lrow.none-row .lval, .lrow.none-row .lkey { color: #5c6672; }
+.lrow.none-row .ltrack { background: repeating-linear-gradient(45deg, #10161c 0 4px, #0b1015 4px 8px); }
+
+/* NMT 六分类 */
+.nmt { margin-top: 8px; }
+.nmt-h { font-size: var(--fs-ruler); color: var(--fg-1); border-bottom: 1px dotted #26303b; padding-bottom: 2px; margin-bottom: 3px; }
+.nmt-h::before { content: "▏"; color: var(--mem-meta); }
+.nmt-h .hint { display: block; color: #4d5763; font-size: 9px; }
+.nmt-empty { color: #5c6672; font-size: var(--fs-ruler); padding: 6px 2px; line-height: 1.7; }
+.nmt-row { display: grid; grid-template-columns: 118px 122px auto 62px 1fr; gap: 7px; align-items: center; font-size: var(--fs-ruler); padding: 1px 0; }
+.nmt-row .pcat { color: var(--fg-0); cursor: pointer; border-bottom: 1px dotted #26303b; }
+.nmt-row .pcat:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.nmt-row .pnum { color: var(--fg-1); font-size: 9.5px; }
+.nmt-row em { font-style: normal; color: #6d7a8c; font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nmt-row .ppct { color: #6d7a8c; font-size: 9px; text-align: right; }
+.pbarbox { position: relative; height: 13px; background: #0a0f14; border-radius: 2px; }
+.pbarbox i { position: absolute; top: 0; height: 13px; }
+.pbarbox i.res { border: 1px solid #6f5b1f; border-style: dashed; background: none; border-radius: 2px; }
+.pbarbox i.com { background: linear-gradient(180deg, rgba(46, 160, 67, .85), rgba(46, 160, 67, .5)); border-right: 1px solid var(--mem-heap); animation: grow 260ms ease-out 1; }
+.pbarbox u { position: absolute; top: 0; height: 13px; line-height: 13px; text-decoration: none; font-size: 8.5px; color: #8b949e; padding-left: 4px;
+  background: repeating-linear-gradient(45deg, transparent 0 4px, #161d25 4px 8px); overflow: hidden; white-space: nowrap; }
+.nmt-row.extreme { background: rgba(227, 179, 65, .06); }
+.nmt-row.extreme .pcat, .nmt-row.extreme .ppct { color: #ffd76a; }
+.nmt-row.wrote { animation: pulse 500ms 1; }

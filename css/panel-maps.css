@@ -1,0 +1,55 @@
+/* Tab2 进程地址空间（OS 视角）—— 高地址在上、按偏移画（spec:ui §5.2） */
+
+.maps-head { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--line); background: #10151c; font-size: var(--fs-panel); }
+.maps-head b { border-left: 3px solid var(--mem-mmap); padding-left: 5px; font-weight: normal; }
+.maps-head .base { font-size: var(--fs-ruler); color: var(--fg-1); }
+.maps-head .wins { margin-left: auto; }
+.maps-head .wins button { font: inherit; font-size: var(--fs-ruler); background: none; color: var(--fg-1); border: 1px solid var(--line); border-radius: 3px; padding: 0 6px; cursor: pointer; }
+.maps-head .wins button.on { border-color: var(--accent); color: var(--accent); background: rgba(88, 166, 255, .09); }
+.nmt-tag { font-size: var(--fs-ruler); color: #ffd76a; border: 1px solid var(--hl); border-radius: 3px; padding: 0 5px; background: var(--hl-bg); }
+.nmt-x { font: inherit; font-size: var(--fs-ruler); background: none; border: 1px solid var(--line); color: var(--fg-1); border-radius: 3px; cursor: pointer; }
+.maps-filterbar { font-size: var(--fs-ruler); color: #6d7a8c; padding: 2px 8px; border-bottom: 1px solid #1b232c; background: #0c1116; }
+.maps-filterbar b { color: var(--accent); font-weight: normal; }
+.maps-filterbar .hln { color: #ffd76a; border: 1px solid var(--hl); border-radius: 2px; padding: 0 4px; background: var(--hl-bg); }
+
+.maps-wrap { flex: 1; min-height: 0; display: flex; }
+.maps-scroll { flex: 1; min-width: 0; position: relative; overflow: auto; padding: 3px 8px 10px; }
+.mrow { display: grid; grid-template-columns: 104px 1fr; gap: 6px; align-items: stretch; }
+.mrow .ax { font-size: var(--fs-ruler); color: #6d7a8c; text-align: right; align-self: center; white-space: nowrap; user-select: none; }
+.mrow.ax-top .ax { color: var(--accent); }
+.mrow.ax-top .cap { font-size: 9px; color: #4d5763; align-self: center; letter-spacing: .04em; }
+.mrow.gap .gapline { border-top: 1px dotted #1f2831; font-size: 9px; color: #38414b; align-self: center; padding-left: 6px; }
+.outside { text-align: center; color: #4d5763; font-size: var(--fs-ruler); padding: 3px 0; }
+
+.mseg {
+  display: flex; align-items: center; gap: 7px; overflow: hidden; white-space: nowrap; cursor: pointer;
+  border: 1px solid var(--line); border-left: 3px solid var(--fg-1); border-radius: 2px; padding: 0 6px; font-size: var(--fs-ruler);
+}
+.mseg b { font-weight: normal; }
+.mseg em { font-style: normal; opacity: .75; font-size: 9.5px; }
+.mseg .nmttag { font-size: 9px; color: #6d7a8c; border: 1px solid #26303b; border-radius: 2px; padding: 0 3px; }
+.mseg .off, .mseg .step, .mseg .warn, .mseg .rsstar, .mseg .path { font-size: 9px; }
+.mseg .off { color: #6d7a8c; }
+.mseg .rsstar { color: var(--mem-heap); }
+.mseg .path { color: #4d5763; text-overflow: ellipsis; overflow: hidden; max-width: 30%; }
+.mseg .step { color: var(--hl); }
+.mseg .warn { color: #ff9a9a; }
+/* 权限承担一半教学量：实色 = 已提交可读写/可执行，斜纹 = ---p 预留未提交 */
+.mseg.exec { background: var(--mmap-bg); border-left-color: var(--mem-mmap); color: #ffd76a; }
+.mseg.ro { background: rgba(158, 106, 3, .07); border-left-color: #4a3a22; color: #c9a86a; }
+.mseg.shared { background: rgba(158, 106, 3, .10); border-left-color: var(--mem-mmap); border-left-style: dashed; color: #c9a86a; }
+.mseg.data { background: rgba(46, 160, 67, .13); border-left-color: var(--mem-heap); color: #b8f0c8; }
+.mseg.guard { background: var(--guard-bg); border-style: dashed; border-left-color: var(--mem-guard); color: #8b949e; }
+.mseg.nmt-heap { border-left-color: var(--mem-heap); }
+.mseg.nmt-class { border-left-color: var(--mem-meta); }
+.mseg.nmt-code { border-left-color: var(--mem-code); }
+.mseg.nmt-thread { border-left-color: var(--mem-stack); }
+.mseg.nmt-symbol, .mseg.nmt-module, .mseg.nmt-other { border-left-color: var(--mem-mmap); }
+.mseg.hl { outline: 1px solid var(--accent); outline-offset: -1px; background-image: linear-gradient(90deg, rgba(88, 166, 255, .16), transparent 60%); }
+.mseg.wrote { border-color: var(--hl); animation: grow 260ms ease-out 1, pulse 500ms 1; }
+
+.arc { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; }
+.arc .arcline { fill: none; stroke: var(--hl); stroke-width: 1.4; transition: stroke-dashoffset 150ms linear; }
+.arc.pending .arcline { stroke: var(--fg-1); stroke-dasharray: 3 4; opacity: .7; }
+.arc .arctxt { fill: #ffd76a; font-size: 9.5px; font-family: var(--mono); }
+.arc.pending .arctxt { fill: #8b949e; }

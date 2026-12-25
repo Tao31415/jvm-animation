@@ -1,0 +1,85 @@
+/* 左栏双列代码（Java ↔ 字节码）与 NOTE（spec:ui §四） */
+
+#code { background: #161a20; overflow: hidden; display: flex; flex-direction: column; }
+.crumb {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: var(--fs-ruler);
+  color: var(--fg-1);
+  border-bottom: 1px solid var(--line);
+  background: #12181f;
+  white-space: nowrap;
+  overflow: auto;
+}
+.crumb .clabel { color: #4d5763; }
+.crumb .cseg { font: inherit; background: none; border: 1px solid #26303b; border-radius: 2px; color: var(--fg-1); padding: 0 4px; cursor: pointer; }
+.crumb .cseg:hover { border-color: var(--accent); color: var(--accent); }
+.crumb .carrow { color: #26303b; }
+.crumb .cfile { margin-left: auto; color: #4d5763; padding-left: 10px; }
+
+.colswitch { flex: 0 0 auto; display: flex; align-items: center; gap: 3px; margin-left: auto; position: sticky; right: 0; background: var(--bg-1); padding-left: 10px; }
+.colswitch .cslug { font-size: 9.5px; color: #4d5763; margin-right: 2px; }
+.colswitch .btn.mini { padding: 0 6px; font-size: 10px; margin-right: 0; }
+.colswitch .btn.mini.on { border-color: var(--accent); color: var(--accent); background: rgba(88, 166, 255, .10); }
+
+.codelayout-2col { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.codelayout-2col .col { flex: 1 1 50%; min-width: 0; overflow: auto; padding-bottom: 6px; line-height: 1.55; }
+.codelayout-2col .col.java { font-size: var(--fs-code); border-right: 1px solid var(--line); }
+.codelayout-2col .col.byte { font-size: var(--fs-byte); }
+.codelayout-2col.only-java .col.byte { display: none; }
+.codelayout-2col.only-java .col.java { flex: 1 1 100%; border-right: none; }
+.codelayout-2col.only-byte .col.java { display: none; }
+.codelayout-2col.only-byte .col.byte { flex: 1 1 100%; }
+
+.colhead {
+  position: sticky; top: 0; z-index: 3;
+  background: #12181f; color: #6d7a8c; font-size: 9.5px;
+  border-bottom: 1px solid #21262d; padding: 1px 8px 2px 0;
+}
+.colhead em { font-style: normal; color: var(--accent); margin-left: 4px; }
+
+.row { white-space: pre; padding-right: 8px; transition: background 120ms linear; }
+.ln {
+  display: inline-block;
+  width: 40px;
+  padding-right: 9px;
+  text-align: right;
+  color: var(--fg-1);
+  user-select: none;
+}
+.row.cur { background: var(--hl-bg); box-shadow: inset 3px 0 0 var(--hl); }
+.row.cur .ln { color: var(--hl); }
+.row.cur .ln::before { content: "\25B6 "; color: var(--hl); }
+.row.range { background: rgba(227, 179, 65, .05); box-shadow: inset 3px 0 0 rgba(227, 179, 65, .35); }
+.row.range .ln { color: #8a7a4a; }
+.row.jump { color: var(--mem-stack); font-style: italic; }
+.row.nosrc { color: #5c6672; font-style: italic; }
+.row.note-line { color: #6d7a8c; }
+.row.head { color: var(--mem-meta); white-space: normal; background: #12181f; border-top: 1px dotted #26303b; border-bottom: 1px dotted #26303b; }
+.src-line { font-style: normal; opacity: .45; font-size: 9.5px; }
+.err { color: #ff9a9a; background: #3a1414; padding: 0 4px; }
+
+.kw { color: #c586c0; }
+.nu { color: #b5cea8; }
+.cm { color: #6a9955; }
+.st { color: #ce9178; }
+.cp { color: #4ec9b0; }
+.ty { color: #4ec9b0; }
+
+#note b { color: var(--hl); font-weight: normal; margin-right: 6px; }
+#note .nrow { padding: 0 0 1px; }
+#note .nrow.next { color: #9fe8d6; }
+#note .nrow.next b { color: var(--mem-stack); }
+#note .cite { color: #6d7a8c; }
+#note .dim { color: #4d5763; }
+#note .tag { margin-left: 8px; border: 1px solid var(--line); border-radius: 2px; padding: 0 4px; font-size: 10px; }
+#note .tag.t-inferred { color: #e3b341; border-color: #9e6a03; }
+#note .tag.t-demo { color: var(--demo); border-color: var(--demo); }
+#note .tag.t-verified { color: #7fd89a; border-color: #235c2f; }
+#note .layer { margin-left: 6px; color: var(--fg-1); font-size: 10px; }
+#note .evjump { float: right; font: inherit; font-size: 10px; background: none; border: 1px solid var(--line); border-radius: 2px; color: var(--accent); cursor: pointer; }
+.tag-inferred { color: #e3b341; }
+.tag-demo { color: var(--demo); }

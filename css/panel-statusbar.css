@@ -1,0 +1,51 @@
+/* 顶栏执行状态条（spec:ui §3.2）。Java 口径与 native 口径两套 chip。 */
+
+.statusbar { min-height: 44px; line-height: 1.7; font-size: var(--fs-bar); }
+.statusbar .chips { display: flex; flex-wrap: wrap; align-items: center; }
+.chip {
+  display: inline-block;
+  border: 1px solid #26303b;
+  border-radius: 3px;
+  padding: 1px 6px;
+  margin: 2px 4px 2px 0;
+  background: #11161d;
+  white-space: nowrap;
+}
+.chip b { color: var(--accent); font-weight: normal; }
+.chip.acc b { color: #7fd89a; }
+.chip.pri { border-color: #1f6feb; background: rgba(31, 111, 235, .10); }
+.chip.pri b { color: #79b8ff; }
+.chip.view { border-color: #26303b; color: var(--fg-1); }
+.chip.gc { border-color: var(--demo); color: #ffd76a; background: rgba(210, 153, 34, .12); }
+.chip.stk { background: var(--stack-bg); border-color: var(--mem-stack); }
+.chip.frz { border-color: var(--mem-stack); color: #9fe8d6; }
+.chip.chg { border-color: var(--hl); background: var(--hl-bg); animation: flash 600ms ease-out 1; }
+.chip.chg b { color: #ffd76a; }
+.chip.inf { border-color: #9e6a03; }
+.chip.inf b { color: #e3b341; }
+.chip.demo { border-color: var(--demo); background: rgba(210, 153, 34, .12); }
+.chip.demo b { color: #ffd76a; }
+.chip.reg { font-family: var(--mono); color: #c9a6ff; }
+.chip.mode { border-style: dashed; color: var(--fg-1); }
+.chip.mode.native { border-color: var(--mem-mmap); color: #ffd76a; background: var(--mmap-bg); }
+.chip.mode.java { border-color: var(--mem-stack); color: #9fe8d6; background: var(--stack-bg); }
+.chip .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-1); margin-right: 4px; vertical-align: 0; }
+.chip .dot.st { background: var(--mem-stack); }
+.chip .dot.co { background: var(--mem-code); }
+.chip .dot.me { background: var(--mem-meta); }
+.chip .dot.mm { background: var(--mem-mmap); }
+.chip .cyc { color: var(--mem-stack); font-weight: normal; }
+.csep { color: #26303b; margin: 0 5px 0 1px; }
+
+.statusbar.mode-native { animation: fadebar 180ms 1; }
+.statusbar.mode-native .chip { background: #101a24; }
+/* 口径切换：整条状态条 fade 180ms，mode chip 再闪 600ms（spec:ui §七「Java↔native」那一行） */
+.statusbar.switching { animation: barfade 180ms 1; }
+.statusbar.switching .chip.mode { animation: flash 600ms ease-out 1; border-width: 1px 2px; }
+.statusbar.mode-native .mode-note { animation: barfade 260ms 1; }
+@keyframes barfade { 0% { opacity: .15; } 100% { opacity: 1; } }
+.mode-note { color: var(--mem-stack); font-size: var(--fs-ruler); margin-top: 1px; }
+.mode-note::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--mem-stack); margin-right: 4px; vertical-align: 1px; }
+.layer-hint { color: #4d5763; font-size: var(--fs-ruler); }
+.layer-body { color: #9fb3c8; font-size: var(--fs-ruler); margin-top: 1px; border-left: 2px solid var(--accent); padding-left: 5px; }
+.layer-body b { color: var(--accent); font-weight: normal; }
