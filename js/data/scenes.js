@@ -47,6 +47,24 @@
   JVM.MAPS_BASE = (F && F.proc && F.proc.mapsBase) || (F && F.heap && F.heap.base) || 0;
   JVM.heapAddr = function (off) { return JVM.HEAP.base + off; };
 
+  // Schematic offsets: the first region contains TLABs, the next holds old objects.
+  JVM.oldAddr = function (off) { return JVM.heapAddr(JVM.HEAP.regionSize + off); };
+
+  // Named slots show dispatch relationships, not a VM-specific numeric layout.
+  JVM.objectSlots = function () {
+    return ['hashCode()I', 'equals(Ljava/lang/Object;)Z', 'clone()Ljava/lang/Object;',
+            'toString()Ljava/lang/String;', 'finalize()V'].map(function (m) {
+      return { slot: m.split('(')[0], self: 'java/lang/Object', m: m };
+    });
+  };
+  JVM.shapeSlots = function (area, tag) {
+    return JVM.objectSlots().concat([
+      { slot: 'area', self: 'Shapes$Shape', m: 'area()D', target: area },
+      { slot: 'describe', self: 'Shapes$Shape', m: 'describe()Ljava/lang/String;', target: 'Shapes$Shape.describe()（未覆写）' },
+      { slot: 'tag', self: 'Shapes$Resolvable', m: 'tag()Ljava/lang/String;', target: tag, miranda: true }
+    ]);
+  };
+
   // cls → sources.js 的 fileKey；抽取脚本给的是顶层文件名（Shapes$Circle 归 Shapes.java）。
   JVM.fileOf = function (cls) {
     var S = window.JVM_SOURCES || {};
@@ -76,7 +94,7 @@
   // java/lang/Thread 的实测尺寸来自 facts.objSizes（jol 口径），字段顺序按 Thread.java 声明序推演。
   JVM.threadObj = function (off, name, gen, opt) {
     var w = opt || {};
-    return { addr: JVM.HEAP.base + off, cls: 'java/lang/Thread', size: (F && F.objSizes && F.objSizes['java/lang/Thread']) || 240,
+    return { addr: gen === 'old' ? JVM.oldAddr(off) : JVM.heapAddr(off), cls: 'java/lang/Thread', size: (F && F.objSizes && F.objSizes['java/lang/Thread']) || 240,
       gen: gen || 'young', byStep: w.byStep, layout: [
         { off: 0, sz: 8, name: 'markWord', val: w.mark || '0x0000000000000001（推演：jol 的 Thread 段截断未采到；六个样本一致为 non-biasable; age 0）' },
         { off: 8, sz: 4, name: 'compressed klass', val: '0x…（未采到：jol 的 Thread 段截断在 @Contended 处，没有 klass 值）' },
@@ -86,7 +104,7 @@
         { off: 24, sz: 8, name: 'stackSize', val: '0（沿用 -Xss）' },
         { off: 32, sz: 4, name: 'stackPriority', val: '5' },
         { off: 36, sz: 1, name: 'isDaemon', val: '0' },
-        { off: 40, sz: 4, name: 'target', val: w.target || 'Runnable@0x98' },
+        { off: 40, sz: 4, name: 'target', val: w.target || 'null' },
         { off: 48, sz: 8, name: 'eetop', val: w.eetop || 'null ← Java 线程对象还不是线程' },
         { off: 60, sz: 8, name: 'tid', val: w.tid || '还没发号' },
         { off: 68, sz: 172, name: '其余字段与对齐填充', val: '—' } ] };
@@ -210,40 +228,40 @@
       vmThread('g1svc', 'G1 Service', 'gc', 'G1ServiceThread::run_service', 0x006ba3c0)
     ],
     objs: [
-      { addr: JVM.heapAddr(0x200), cls: 'java/io/PrintStream', size: 56, gen: 'old', byStep: 66, layout: [
+      { addr: JVM.oldAddr(0x200), cls: 'java/io/PrintStream', size: 56, gen: 'old', byStep: 67, layout: [
         { off: 0, sz: 8, name: 'markWord', val: '0x0000000000000001（unlocked, age 0 —— 推演：jol 未采 PrintStream）' },
         { off: 8, sz: 4, name: 'compressed klass', val: '0x…（未采到）' },
-        { off: 12, sz: 4, name: 'out', val: 'FileDescriptor@0x248' },
-        { off: 16, sz: 4, name: 'buf', val: 'byte[]@0x238' },
-        { off: 20, sz: 4, name: 'charOut', val: 'StreamEncoder@0x260' },
-        { off: 24, sz: 4, name: 'textOut', val: 'TextWriter@0x278' },
+        { off: 12, sz: 4, name: 'out', val: 'OutputStream（未展开）' },
+        { off: 16, sz: 4, name: 'buf', val: 'byte[]@0x100238' },
+        { off: 20, sz: 4, name: 'charOut', val: 'OutputStreamWriter（未展开）' },
+        { off: 24, sz: 4, name: 'textOut', val: 'BufferedWriter（未展开）' },
         { off: 28, sz: 1, name: 'closed', val: '0' },
         { off: 29, sz: 1, name: 'autoFlush', val: '1' },
         { off: 30, sz: 26, name: 'padding/未走到的字段', val: '—' } ] },
-      { addr: JVM.heapAddr(0x238), cls: '[B', size: 96, gen: 'old', byStep: 66, layout: [
+      { addr: JVM.oldAddr(0x238), cls: '[B', size: 96, gen: 'old', byStep: 67, layout: [
         { off: 0, sz: 8, name: 'markWord', val: '0x0000000000000001（unlocked, age 0 —— 同型推演，jol 实测的是 byte[12]/byte[0]）' },
         { off: 8, sz: 4, name: 'compressed klass', val: '0x00006838（jol 实测 byte[] 的 klass id，逐类常量）' },
         { off: 12, sz: 4, name: 'array length', val: '80' },
         { off: 16, sz: 80, name: 'byte[80]', val: '未写' } ] },
       JVM.threadObj(0x2c0, 'main', 'old', { eetop: '0x…4a0210（已回填）', tid: '1', byStep: 67 }),
-      { addr: JVM.heapAddr(0x3b0), cls: 'java/lang/String', size: 24, gen: 'old', byStep: 67, layout: [
+      { addr: JVM.oldAddr(0x3b0), cls: 'java/lang/String', size: 24, gen: 'old', byStep: 67, layout: [
         { off: 0, sz: 8, name: 'markWord', val: '0x0000000000000001（unlocked, age 0 —— 同型推演：jol 样本是 "Hello, world" 那一枚）' },
         { off: 8, sz: 4, name: 'compressed klass', val: '0x0000ec10（jol 实测 java.lang.String 的 klass id，逐类常量）' },
         { off: 12, sz: 4, name: 'hash', val: '0 (未算)' },
         { off: 16, sz: 2, name: 'coder + hashIsZero', val: '0 (LATIN1) + false' },
         { off: 18, sz: 2, name: 'alignment gap', val: '—' },
-        { off: 20, sz: 4, name: 'value', val: 'byte[]@0x3d8' } ] },
-      { addr: JVM.heapAddr(0x3d8), cls: '[B', size: 24, gen: 'old', byStep: 67, layout: [
+        { off: 20, sz: 4, name: 'value', val: 'byte[]@0x1003d8' } ] },
+      { addr: JVM.oldAddr(0x3d8), cls: '[B', size: 24, gen: 'old', byStep: 67, layout: [
         { off: 0, sz: 8, name: 'markWord', val: '0x0000000000000001（unlocked, age 0 —— 同型推演，jol 实测的是 byte[12]/byte[0]）' },
         { off: 8, sz: 4, name: 'compressed klass', val: '0x00006838（jol 实测 byte[] 的 klass id，逐类常量）' },
         { off: 12, sz: 4, name: 'array length', val: '4' },
         { off: 16, sz: 8, name: 'byte[4] + padding', val: '"main"' } ] },
-      { addr: JVM.heapAddr(0x1000), cls: 'java/lang/Class', size: 64, gen: 'old', byStep: 60, layout: [
+      { addr: JVM.oldAddr(0x1000), cls: 'java/lang/Class', size: 64, gen: 'old', byStep: 54, layout: [
         { off: 0, sz: 8, name: 'markWord', val: '0x0000000000000001（unlocked, age 0 —— 推演：jol 未采 java.lang.Class）' },
         { off: 8, sz: 4, name: 'compressed klass', val: '0x…（未采到：java.lang.Class 自己的 klass id 没测）' },
         { off: 12, sz: 4, name: 'klass（→ InstanceKlass）', val: 'Class Space 里的 InstanceKlass(java.lang.Object)（未采到）' },
         { off: 16, sz: 4, name: 'classLoader', val: 'null（bootstrap）' },
-        { off: 20, sz: 4, name: 'name', val: 'String@0x1040' },
+        { off: 20, sz: 4, name: 'name', val: 'String（未展开）' },
         { off: 24, sz: 40, name: '其余引用字段', val: '—' } ] }
     ],
     classes: [

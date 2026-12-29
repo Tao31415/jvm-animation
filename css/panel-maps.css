@@ -53,3 +53,6 @@
 .arc.pending .arcline { stroke: var(--fg-1); stroke-dasharray: 3 4; opacity: .7; }
 .arc .arctxt { fill: #ffd76a; font-size: 9.5px; font-family: var(--mono); }
 .arc.pending .arctxt { fill: #8b949e; }
+.maps-head { flex-wrap: wrap; gap: 4px 8px; }
+.maps-filterbar, .mrow .ax { color: var(--fg-1); }
+.mrow { grid-template-columns: 115px 1fr; }

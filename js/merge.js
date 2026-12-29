@@ -93,6 +93,7 @@
   function snapshot(frame) {
     var s = emptyState();
     s.no = frame.no;
+    s.mode = frame.mode || null;
     s.scene = frame.scene || null;
     s.phase = frame.phase || null;
     s.tag = frame.tag || 'verified';
@@ -135,6 +136,8 @@
     var su = mp.upsert || [];
     for (var r = 0; r < su.length; r++) upsert(s.maps.mappings, '__seg', deep(su[r]));
     sortMappings(s);
+    s.maps.highlight = mp.highlight || null;
+    s.arc = frame.arc || null;
 
     var pb = (frame.phys && frame.phys.upsert) || [];
     for (var z = 0; z < pb.length; z++) upsert(s.phys.bars, 'cat', deep(pb[z]));
@@ -259,10 +262,11 @@
     }
   }
 
-  // 一帧补丁打到状态上。f 里没写的字段一律不动（focus/arc 例外：一次性）。
+  // 一帧补丁打到状态上。f 里没写的字段一律不动（focus/arc/evidence 例外：一次性）。
   function apply(s, f) {
     var ch = emptyChanged(), k, i;
     s.no = f.no;
+    s.mode = f.mode || null;
     s.scene = f.scene || s.scene;
     s.phase = f.phase;
     if (f.tag) s.tag = f.tag;
@@ -273,10 +277,10 @@
     if (f.mapsWindow) { s.mapsWindow = s.maps.mapsWindow = f.mapsWindow; }
     if (f.src) s.src = shallow(f.src);
     if (f.what !== undefined) s.what = f.what;
-    if (f.why !== undefined) s.why = f.why;
+    s.why = f.why || '';
     if (f.next !== undefined) s.next = f.next;
     if (f.cite !== undefined) s.cite = f.cite;
-    if (f.evidence) s.evidence = shallow(Object.assign(s.evidence || {}, f.evidence));
+    s.evidence = f.evidence ? deep(f.evidence) : null;
 
     if (f.pc) {                              // PC 不存在"只改一半"：整体覆盖
       if (s.pc && f.pc.bci !== undefined && s.pc.bci !== f.pc.bci) ch.pc = true;
@@ -298,7 +302,9 @@
       if (h.regionSize !== undefined) s.heap.regionSize = h.regionSize;
       if (h.gen !== undefined) s.heap.gen = h.gen;
       if (h.used !== undefined) s.heap.used = h.used;
+      var previousGC = s.heap.gcCount;
       if (h.gcCount !== undefined) s.heap.gcCount = h.gcCount;
+      if (h.gc && h.gc.count !== undefined) s.heap.gcCount = h.gc.count;
       if (h.tlab) s.heap.tlab = shallow(Object.assign(s.heap.tlab, h.tlab));
       if (h.dropAddrs) { drop(s.heap.objs, 'addr', h.dropAddrs); ch.objsDropped = h.dropAddrs.slice(); }
       var ou = h.upsert || [];
@@ -306,7 +312,7 @@
         upsert(s.heap.objs, 'addr', deep(ou[i]));
         ch.objs.push(ou[i].addr);
       }
-      if (h.gc) ch.gc = true;
+      ch.gc = !!h.gc && s.heap.gcCount > previousGC;
     }
 
     if (f.mt) {
@@ -326,6 +332,13 @@
         ch.maps.push(su[i].name + '#' + su[i].perm);
       }
       sortMappings(s);
+      for (var a = s.maps.mappings.length - 1; a >= 0; a--) {
+        var seg = s.maps.mappings[a];
+        if (seg.name === s.maps.highlight || ch.maps.indexOf(keyOf(seg, '__seg')) >= 0) {
+          s.maps.center = seg.off || 0;
+          break;
+        }
+      }
     }
 
     if (f.phys) {

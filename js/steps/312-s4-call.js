@@ -1,5 +1,5 @@
-// 阶段 s4-call（16 帧 / 步 312–327）：invokestatic nativeAdd → 当前 JavaFrame 转成 native 帧 →
-// 按 SysV AMD64 ABI 摆参数（env→rdi、jclass→rsi、a→edx、b→ecx）→ _thread_in_Java 切 _thread_in_native（脱离安全点）
+// 阶段 s4-call（16 帧 / 步 312–327）：invokestatic nativeAdd → 调用者冻结在 BCI 4 →
+// 按 SysV AMD64 ABI 摆参数（env→rdi、jclass→rsi、a→edx、b→ecx）→ _thread_in_Java 切 _thread_in_native
 // → 跳进 libjnidemo.so+0x1159（47B 函数体）→ eax=42 → 切回 _thread_in_Java → istore_1。
 // 这一段是全项目的口径分水岭：316 帧起 Java 侧 PC 冻结、顶栏整套 chip 换成寄存器组（设计文档 §五 S4-C）。
 // 规则 F1：313/314/315/327 是解释器派发帧，面板画"执行之前"；副作用一律打在下一帧。
@@ -10,7 +10,7 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var H = JVM.HEAP;
   var A = JVM.heapAddr;
   var F = JVM.FACTS || {};
@@ -57,13 +57,12 @@
     methods: [
       { name: '<init>', desc: '()V', flags: 'ACC_PUBLIC', codeLen: 5, maxStack: 1, maxLocals: 1 },
       { name: 'nativeAdd', desc: '(II)I', flags: 'ACC_PRIVATE, ACC_STATIC, ACC_NATIVE', codeLen: null,
-        binding: 'Java_JniDemo_nativeAdd', entryPoint: 'libjnidemo.so+0x' + ADD_OFF.toString(16), bound: '查找式已绑定' },
+        binding: 'Java_JniDemo_nativeAdd', entryPoint: null, bound: '尚未绑定' },
       { name: 'nativeUpper', desc: '(Ljava/lang/String;)Ljava/lang/String;', flags: 'ACC_PRIVATE, ACC_STATIC, ACC_NATIVE',
         codeLen: null, binding: 'Java_JniDemo_nativeUpper', entryPoint: null, bound: '未绑（要等 main 的 bci 13 解析 #21）' },
       { name: 'main', desc: '([Ljava/lang/String;)V', flags: 'ACC_PUBLIC, ACC_STATIC', codeLen: 26, maxStack: 3, maxLocals: 2 },
       { name: '<clinit>', desc: '()V', flags: 'ACC_STATIC', codeLen: 6, maxStack: 1, maxLocals: 0 }],
-    cp: [{ idx: 7, kind: 'Methodref', text: 'JniDemo.nativeAdd:(II)I', state: 'resolved',
-           resolvedTo: 'Method* → entry_point = libjnidemo.so+0x' + ADD_OFF.toString(16) },
+    cp: [{ idx: 7, kind: 'Methodref', text: 'JniDemo.nativeAdd:(II)I', state: 'unresolved' },
          { idx: 13, kind: 'Fieldref', text: 'java/lang/System.out:Ljava/io/PrintStream;', state: 'unresolved' },
          { idx: 19, kind: 'String', text: 'hello from jni', state: 'unresolved' },
          { idx: 21, kind: 'Methodref', text: 'JniDemo.nativeUpper:(Ljava/lang/String;)Ljava/lang/String;', state: 'unresolved' },
@@ -119,9 +118,9 @@
       maps: { base: JVM.MAPS_BASE, upsert: R.mappings.concat(SO_SEGS) },
       phys: { upsert: R.bars.slice(2, 10) },
       term: { lines: [''] },
-      what: '调用阶段开始：#7 已经 resolved 到 entry_point = libjnidemo.so+0x' + ADD_OFF.toString(16) + '，main 停在 bci 0 之前，栈上 0 格、VM 栈只有 main 一帧。',
-      why: '锚点仍走 Java 口径（顶栏是 PC/操作数栈/局部表那一套 chip）。下一批帧要把它整套换掉，所以这里先把"换之前长什么样"钉住：一条 Java 帧、0 格栈、nativeFrames 为空。',
-      next: '313 帧：0: bipush 20。',
+      what: '从 main 的 BCI 0 开始。#7 仍未解析，先准备两个 int 参数。',
+      why: '第一个 invokestatic 在 BCI 4。到达那里之前无需为 nativeAdd 查找实现。',
+      next: '执行 bipush 20。',
       cite: 'sources.js methods["main:([Ljava/lang/String;)V"]（11 条指令 / maxStack 3 / maxLocals 2）；facts.so.dynsyms 的 nm -D 实测 value'
     },
     // ── 313 ────────────────────────────────────────────────────────────────
@@ -142,7 +141,7 @@
       pc: { thread: 'main', klass: 'JniDemo', method: 'main', bci: 2, kind: 'java' },
       threads: { upsert: [thread({ bci: 2, frames: [fr('JniDemo', 'main', 2, [ARGS], [A20], null)] })] },
       what: '`2: bipush 22`：栈上第一格是刚压的 20。两个实参凑齐后 invokestatic 一次吞掉。',
-      next: 'bci 4 的 invokestatic #7 —— 全项目唯一一次跨 JNI 边界的动作就在下一帧。',
+      next: 'BCI 4 的 invokestatic #7 将触发 nativeAdd 的首次绑定。',
       cite: 'sources.js main.instrs bci 2（bipush 22, size 2）；JVMS §2.11.1（实参按调用点顺序压栈）'
     },
     // ── 315：invokestatic 派发帧 ───────────────────────────────────────────
@@ -151,9 +150,9 @@
       src: { kind: 'byte', cls: 'JniDemo', method: 'main', bci: 4, expect: 'invokestatic' },
       pc: { thread: 'main', klass: 'JniDemo', method: 'main', bci: 4, kind: 'java', cpRef: '#7' },
       threads: { upsert: [thread({ bci: 4, frames: [fr('JniDemo', 'main', 4, [ARGS], [A20, A22], '#7')] })] },
-      what: '`4: invokestatic #7 // Method nativeAdd:(II)I`：栈上两格 int（20、22），#7 已解析到 Method*，其 entry_point 指向 .so 里 0x' + ADD_OFF.toString(16) + '。',
-      why: '解释器到这里必须换路：没有 Code 属性就没有 code_length 可取，也就没有"下一条字节码"。Java 侧的 PC 从这一刻停止变化 —— 顶栏换口径不是画法选择，是事实。',
-      next: '下一帧：当前 JavaFrame 被转成 native 帧，解释器交权给 wrapper。',
+      what: 'BCI 4 即将执行 invokestatic #7，参数是 20 和 22。#7 尚未解析。',
+      why: '本例先解析到 JniDemo.nativeAdd:(II)I，再按短名查找本地函数，记入该方法的绑定信息。',
+      next: '查看解析和绑定的结果，main 保留在调用点。',
       cite: 'sources.js main.instrs bci 4 + cp #7 Methodref；JVMS §6.5 invokestatic、§2.11.1',
       evidence: { cmd: 'javap -c -p JniDemo.class', out: [
         '  public static void main(java.lang.String[]);', '    Code:',
@@ -162,6 +161,12 @@
     },
     // ── 316 ★跨过 JNI 边界的那一帧 ─────────────────────────────────────────
     {
+      mt: { classes: [{ name: 'JniDemo',
+        cp: [{ idx: 7, state: 'resolved', resolvedTo: 'JniDemo.nativeAdd:(II)I' }],
+        methods: K_JNIDEMO.methods.map(function (m) {
+          return m.name === 'nativeAdd' ? Object.assign({}, m, {
+            entryPoint: 'libjnidemo.so+0x' + ADD_OFF.toString(16), bound: '已绑定' }) : m;
+        }) }] },
       scene: 'jni', phase: 's4-call', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'native', cls: 'JniDemo', method: 'nativeAdd', note: 'JavaFrame → native 帧（entry_point 交权）' },
       pc: natPc({ sym: 'native wrapper → ' + ADD_SYM, args: '（还没摆）', ret: '—' }),
@@ -169,10 +174,10 @@
       currentThread: 'main',
       threads: { upsert: [thread({ state: 'NATIVE', jniState: 'Java', pc: natPc({ sym: 'native wrapper → ' + ADD_SYM, args: '（还没摆）', ret: '—' }),
         nativeFrames: [{ sym: 'Java_JniDemo_nativeAdd (wrapper)', lib: 'libjvm.so', off: 0x006a10a0 }] })] },
-      what: '★ 跨过 JNI 边界（本动画第 316 帧，全项目唯一一次）：解释器交权，VM 栈定格在 main/bci 4（两格实参留在原处），本地方法栈第一次出现帧。Java 侧 PC 从此不再变化。',
-      why: '三件套同时到位才算跨过去：state=NATIVE、pc.kind=native、nativeFrames≥1，而 frames 保持冻结（V8 专查这套）。注意 jniState 这一帧还是 Java —— 状态位翻转发生在 321 帧，中间这几帧是 wrapper 在准备参数，此时线程仍在安全点体系内。',
+      what: '首次调用 nativeAdd。#7 已解析到 Java 方法，该方法绑定 Java_JniDemo_nativeAdd。Java 调用帧冻结在 main 的 BCI 4。',
+      why: '解释器在进入本地代码之前准备参数和线程状态。图中保留调用点的实参，便于对照 ABI。',
       next: 'wrapper 要干的第一件事：把 Java 栈帧里的实参搬到 C 的寄存器约定上。',
-      cite: 'JVMS §6.5 invokestatic（无 Code 时如何继续属实现层）；abstractAssembler.cpp 的 native entry / methodHandles 的 native wrapper（inferred）'
+      cite: 'JNI Design · Resolving Native Method Names · OpenJDK 17 nativeLookup.cpp NativeLookup::lookup_style · facts.so.dynsyms · HotSpot 17 x86 · templateInterpreterGenerator_x86.cpp generate_native_entry'
     },
     // ── 317 wrapper 的账 ───────────────────────────────────────────────────
     {
@@ -222,9 +227,9 @@
     {
       scene: 'jni', phase: 's4-call', tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: { kind: 'native', cls: 'JniDemo', method: 'nativeAdd', note: 'static native → 第二参数是 jclass' },
-      pc: natPc({ args: 'rsi=jclass Class<JniDemo>@0x1000', ret: '—', jclass: 'Class<JniDemo>（不是 this）' }),
+      pc: natPc({ args: 'rsi=jclass Class<JniDemo>（镜像未展开）', ret: '—', jclass: 'Class<JniDemo>（不是 this）' }),
       threads: { upsert: [thread({ state: 'NATIVE', jniState: 'Java',
-        pc: natPc({ args: 'rsi=jclass Class<JniDemo>@0x1000', ret: '—', jclass: 'Class<JniDemo>（不是 this）' }),
+        pc: natPc({ args: 'rsi=jclass Class<JniDemo>（镜像未展开）', ret: '—', jclass: 'Class<JniDemo>（不是 this）' }),
         nativeFrames: [{ sym: 'Java_JniDemo_nativeAdd (wrapper)', lib: 'libjvm.so', off: 0x006a10a0 }] })] },
       what: '第二个隐式参数：`static native` 拿到的是 **jclass**（JniDemo 的 Class 对象镜像）；如果 nativeAdd 是实例方法，同一个槽位放的就是 **this**（ jobject）。Java 侧的"有没有 this"被翻译成了 C 侧"第二个参数是类还是对象"。',
       why: '为什么 Java 的静态性要带到边界这边来：C 函数没有"我是哪个对象的方法"这个概念，只能靠参数传。nativeUpper 也是 static，所以那一阶段的 rsi 同样是 jclass。',

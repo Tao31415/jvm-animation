@@ -8,9 +8,6 @@
   var ROWS = JVM.ROWS || 12;
   var COLS = JVM.COLS || 80;
   var CHAR_MS = 12;
-  var reduceMotion = typeof matchMedia === 'function' &&
-    matchMedia('(prefers-reduced-motion: reduce)').matches;
-
   function esc(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
   // stderr 通道：merge 只往 state.term 写字符，帧表哪天给 term.errs（行号数组）这里就转红。
@@ -32,7 +29,8 @@
     var run = (JVM.FACTS || {}).so || {};
     var lr = run.loadLibraryRun || {};
     if (state.no === last && lr.exitCode !== undefined) return { code: lr.exitCode, src: '实测 facts.so.loadLibraryRun' };
-    return { code: null, src: '进程还在跑' };
+    var next = JVM.STEPS[state.no + 1];
+    return { code: null, src: !next || next.scene !== state.scene ? '演示结束' : '运行中' };
   }
 
   function cellsOf(lines) {
@@ -81,7 +79,7 @@
 
       this.ev = document.createElement('div');
       this.ev.className = 'evidence';
-      this.ev.innerHTML = '<b>取证：本帧事实来自哪条真实命令的哪行输出</b><div class=ev-body></div>';
+      this.ev.innerHTML = '<b>取证 · 当前步骤的依据与适用范围</b><div class=ev-body></div>';
       box.appendChild(this.ev);
 
       this.grid = grid;
@@ -93,11 +91,21 @@
     },
 
     toggle: function () {
+      var tabs = JVM.ui.tabs;
       this.drawer = !this.drawer;
+      if (this.drawer) {
+        this.returnView = tabs.current;
+        JVM.player.pause();
+        tabs.show('term');
+      } else if (this.returnView) {
+        tabs.show(this.returnView);
+        this.returnView = null;
+      }
       if (this.ev) this.ev.className = 'evidence' + (this.drawer ? ' open' : '');
       var t = this.box && this.box.querySelector('.term-head .tgl');
       if (t) t.textContent = this.drawer ? '取证 ▾ E（收起）' : '取证 ▸ E';
       if (JVM.state) this.renderEvidence(JVM.state);
+      if (this.drawer) this.box.scrollTop = this.ev.offsetTop;
     },
 
     at: function (r, c) { return this.cells[r * COLS + c]; },
@@ -118,7 +126,9 @@
 
     cursor: function (pos) {
       var r = Math.min(ROWS - 1, pos.row || 0), c = Math.min(COLS - 1, pos.col || 0), cell = this.at(r, c);
-      cell.className = 'c' + (cell.className.indexOf('err') >= 0 ? ' err' : '') + ' cur';
+      if (this.cursorCell) this.cursorCell.classList.remove('cur');
+      cell.classList.add('cur');
+      this.cursorCell = cell;
     },
 
     render: function (state, prev) {
@@ -126,7 +136,7 @@
       if (this.timer) { clearTimeout(this.timer); this.timer = null; }
       var target = cellsOf(state.term.lines), old = this.shown, animated = false;
       // 首次输出（old 为空）也要打字：spec §5.4 的"逐字出 Hello, world"就是这一步。
-      if (!reduceMotion && JVM.player && JVM.player.speed < 4 && target.length > old.length) {
+      if (JVM.player.animate(state, prev) && state.changed.term && target.length > old.length) {
         var isPrefix = true, i;
         for (i = 0; i < old.length; i++) if (!same(old, i, target)) { isPrefix = false; break; }
         if (isPrefix) {
@@ -152,7 +162,7 @@
       var ex = exitOf(state);
       this.meta.innerHTML = COLS + ' 列 × ' + ROWS + ' 行 · 光标 (' + state.term.cursor.row + ',' + state.term.cursor.col +
         ') · 已输出 ' + state.term.out + ' 字符 · 非空 ' + rows + ' 行 · 退出码 ' +
-        (ex.code === null ? '<span class=noexit>—（' + esc(ex.src) + '）</span>' : '<b>' + esc(ex.code) + '</b>（' + esc(ex.src) + '）');
+        (ex.code === null ? '<span class=noexit>—（' + esc(ex.src) + '）</span>' : '<b>已退出 · ' + esc(ex.code) + '</b>（' + esc(ex.src) + '）');
       this.foot.innerHTML = state.term.scrolled ? '<span class=scrolled>↑ 已滚动 ' + state.term.scrolled + ' 行</span>' : '' +
         '<span class=lastline>' + (lastLine ? esc(lastLine) : '（屏幕还空着：第一次 write(1, …) 之前）') + '</span>' +
         '<span class=chan> stdout/stderr 分道：' + stderrNote() + '</span>';
@@ -165,10 +175,23 @@
       var e = state.evidence, h = '';
       var tagline = '<div class=ev-tag>本帧 tag=' + esc(state.tag === 'verified' ? 'verified（实测）' : state.tag === 'demo' ? 'demo（演示时序）' : 'inferred（推演）') +
         ' · 出处 ' + (esc(state.cite) || '（帧未填 cite）') + '</div>';
+      // javap establishes the instruction, never the live stack or execution order.
+      if (!e && state.tag === 'verified' && state.src.kind === 'byte') {
+        var src = state.src, entry = JVM.findClass(src.cls);
+        var method = entry && JVM.findMethod(entry, src.method).method;
+        var ins = method && method.instrs.find(function (i) { return i.bci === src.bci; });
+        if (ins) {
+          h = '<div class=ev-cmd>' + esc('javap -c -p ' + src.cls.replace(/\//g, '.')) + '</div>' +
+            evRows([src.method, ins.text]) + '<div class=ev-none>仅核对该方法的字节码与 BCI。运行时栈、地址和时序为推演。</div>';
+          body.innerHTML = h + tagline;
+          return;
+        }
+      }
       if (!e || !e.cmd) {
         h = '<div class=ev-none>' + (state.tag === 'verified'
-          ? '这一帧没有单独的命令输出：它描述的是上一条实测行之间的过程（帧未填 evidence.cmd）'
+          ? '本步未附独立命令，详见出处。'
           : '推演依据（不是实测输出）：' + (esc(state.cite) || '（帧未填 cite）')) + '</div>';
+        if (e && e.summary) h += '<div class=ev-tag>' + esc(e.summary) + '</div>';
         if (e && e.out && e.out.length) h += evRows(e.out);
         body.innerHTML = h + tagline;
         return;
@@ -191,10 +214,11 @@
 
   // 实测那次跑的 stderr 是空串 —— 没有红字是取证结论，不是面板漏画。帧若给了 errs 就转红。
   function stderrNote() {
+    if (!JVM.state || JVM.state.scene !== 'jni') return '当前示例仅展示标准输出';
     var lr = ((JVM.FACTS || {}).so || {}).loadLibraryRun;
     if (!lr) return '帧未给通道标记';
     return lr.stderr === ''
-      ? '<span class=ok>本动画全程无 stderr 输出</span>（实测 facts.so.loadLibraryRun.stderr=""）· 帧若标 errs 则整行转红'
+      ? '<span class=ok>本次 JNI 示例无 stderr 输出</span>（实测）'
       : '实测 stderr ' + String(lr.stderr).length + ' 字节（帧未给通道标记，一律按 stdout 画）';
   }
 

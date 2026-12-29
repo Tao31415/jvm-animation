@@ -10,7 +10,7 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var H = JVM.HEAP;
 
   function cls(name, flags, methods, extras) {
@@ -18,13 +18,8 @@
     for (var k in (extras || {})) c[k] = extras[k];
     return c;
   }
-  // Object 的可覆写槽：0..10 共 11 个非私有实例方法（顺序 = Object.java 声明序，推演）
-  function objSlot(i, m) { return { slot: i, self: 'java/lang/Object', m: m }; }
-  var OBJ_SLOTS = [objSlot(0, 'getClass()Ljava/lang/Class;'), objSlot(1, 'hashCode()I'), objSlot(2, 'equals(Ljava/lang/Object;)Z'),
-    objSlot(3, 'clone()Ljava/lang/Object;'), objSlot(4, 'toString()Ljava/lang/String;'), objSlot(5, 'notify()V'),
-    objSlot(6, 'notifyAll()V'), objSlot(7, 'wait(J)V'), objSlot(8, 'wait(JI)V'), objSlot(9, 'wait()V'),
-    objSlot(10, 'finalize()V')];
-  var SLOT_AREA = 11, SLOT_DESCRIBE = 12, SLOT_TAG = 13;
+  var OBJ_SLOTS = JVM.objectSlots();
+  var SLOT_AREA = 'area', SLOT_DESCRIBE = 'describe', SLOT_TAG = 'tag';
 
   var SHAPE = cls('Shapes$Shape', 'ACC_ABSTRACT ACC_SUPER', [
     { name: '<init>', desc: '()V', flags: '', codeLen: 5 },
@@ -43,9 +38,9 @@
     { cpCount: 31, classBytes: 470, superName: 'Shapes$Shape', interfaces: [], fields: [{ name: 'r', sig: 'D', flags: '', offset: 16 }],
       fieldsCount: 1, nextFields: 24, size: 24,
       vtable: OBJ_SLOTS.concat([
-        { slot: SLOT_AREA, self: 'Shapes$Shape', m: 'area()D', target: 'Shapes$Circle.area()D', vtableIndex: SLOT_AREA },
+        { slot: SLOT_AREA, self: 'Shapes$Shape', m: 'area()D', target: 'Shapes$Circle.area()D', vtableSlot: SLOT_AREA },
         { slot: SLOT_DESCRIBE, self: 'Shapes$Shape', m: 'describe()Ljava/lang/String;', target: 'Shapes$Shape.describe()（未覆写）' },
-        { slot: SLOT_TAG, self: 'Shapes$Resolvable', m: 'tag()Ljava/lang/String;', target: 'Shapes$Circle.tag()Ljava/lang/String;', vtableIndex: SLOT_TAG }]),
+        { slot: SLOT_TAG, self: 'Shapes$Resolvable', m: 'tag()Ljava/lang/String;', target: 'Shapes$Circle.tag()Ljava/lang/String;', vtableSlot: SLOT_TAG }]),
       itable: [{ offset: 0, iface: 'Shapes$Resolvable', m: 'tag()Ljava/lang/String;', target: 'Shapes$Circle.tag()Ljava/lang/String;' }] });
   var SQUARE = cls('Shapes$Square', 'ACC_SUPER', [
     { name: '<init>', desc: '(D)V', flags: '', codeLen: 10, maxStack: 3, maxLocals: 3 },
@@ -54,9 +49,9 @@
     { cpCount: 29, classBytes: 460, superName: 'Shapes$Shape', interfaces: [], fields: [{ name: 'side', sig: 'D', flags: '', offset: 16 }],
       fieldsCount: 1, nextFields: 24, size: 24,
       vtable: OBJ_SLOTS.concat([
-        { slot: SLOT_AREA, self: 'Shapes$Shape', m: 'area()D', target: 'Shapes$Square.area()D', vtableIndex: SLOT_AREA },
+        { slot: SLOT_AREA, self: 'Shapes$Shape', m: 'area()D', target: 'Shapes$Square.area()D', vtableSlot: SLOT_AREA },
         { slot: SLOT_DESCRIBE, self: 'Shapes$Shape', m: 'describe()Ljava/lang/String;', target: 'Shapes$Shape.describe()（未覆写）' },
-        { slot: SLOT_TAG, self: 'Shapes$Resolvable', m: 'tag()Ljava/lang/String;', target: 'Shapes$Square.tag()Ljava/lang/String;', vtableIndex: SLOT_TAG }]),
+        { slot: SLOT_TAG, self: 'Shapes$Resolvable', m: 'tag()Ljava/lang/String;', target: 'Shapes$Square.tag()Ljava/lang/String;', vtableSlot: SLOT_TAG }]),
       itable: [{ offset: 0, iface: 'Shapes$Resolvable', m: 'tag()Ljava/lang/String;', target: 'Shapes$Square.tag()Ljava/lang/String;' }] });
   var FIVE = R.classes.concat([cls('Shapes', 'ACC_PUBLIC ACC_SUPER', [], { cpCount: 83, classBytes: 1382 }), SHAPE, CIRCLE, SQUARE,
     cls('Shapes$Resolvable', 'ACC_INTERFACE ACC_ABSTRACT', [{ name: 'tag', desc: '()Ljava/lang/String;', flags: 'ACC_PUBLIC ACC_ABSTRACT', codeLen: null }],
@@ -183,18 +178,18 @@
       pc: { thread: 'main', klass: 'Shapes$Shape', method: null, bci: null, kind: 'vm', sym: 'instanceKlass::compute_vtable_size' },
       what: 'vtable 是什么：每个 InstanceKlass 尾部挂一张 Method* 指针数组。`invokevirtual` 的执行 = 取被调对象的 klass → 读 klass 的 vtable[index] → 跳进去。而字节码里写的那个操作数只是**常量池下标**（`#19` 是 CP 项号，不是槽号）：槽号是链接期解析这个 CP 项时由实现算出来的，解析结果作为直接引用写回 CP 项、并缓存在调用点（HotSpot 放在解析后的 Method* / 内联缓存里），运行期不再回查 class 文件。',
       why: '分派代价因此与继承深度无关：不管父类链多长，都是"一次数组下标 + 一次跳转"。代价换来的是每个类都要在链接期把整张表拷一份、覆写要占用的槽位提前定死。两张表别混成一张：class 文件里有的是 CP 下标，vtable 槽号在 class 文件里根本没有（JVMS §2.8 明说"索引由实现决定"），它只活在这个 JVM 的 Metaspace 里 —— 所以本帧起全部标 inferred。',
-      next: '先看这张表的前 11 格：Object 给的。',
+      next: '先看从 Object 继承的可覆写方法。',
       cite: 'JVMS §5.4.6 方法表、§5.4.3.3 方法解析、§6.5 invokevirtual；instanceKlass.cpp:compute_vtable_size（槽位推演）'
     }),
     // ── 141 ────────────────────────────────────────────────────────────────
     f({
       tag: 'inferred', layer: 'hotspot', focus: 'jvm',
-      src: CPP('compute_vtable_size：父类槽位照抄', 'Object vtable[0..10]'),
-      pc: { thread: 'main', klass: 'java/lang/Object', method: null, bci: null, kind: 'vm', sym: 'instanceKlass::compute_vtable_size' },
-      what: 'Object 的可覆写槽占 vtable[0..10] 共 11 格：getClass、hashCode、equals、clone、toString、notify、notifyAll、wait(J)、wait(JI)、wait()、finalize。private/static 的 registerNatives 与 <init> 都不入表。',
-      why: '推演依据两条：① 入表条件 = 实例方法且非 private、非 <init>/<clinit>，顺序 = method_info 声明序；② final 方法照样占槽（getClass/wait×3/notify/notifyAll 都是 final）—— 覆写禁止是编译期与校验期的规则，不是表里没有位置。Object 的方法表只把 <init> 烘进了 sources.js（抽取脚本对库类取白名单），所以这 11 格的顺序是声明序推演，不是 javap 实测。',
-      next: 'Shape 在这 11 格后面追加自己的：area、describe、再加一格继承来的 tag。',
-      cite: 'java.lang.Object 的 public/protected 实例方法清单（JDK 17）；JVMS §5.4.5 方法的重写、§5.4.6；顺序为推演',
+      src: CPP('继承与覆写', 'Object 虚方法示意'),
+      pc: { thread: 'main', klass: 'java/lang/Object', method: null, bci: null, kind: 'vm', sym: 'klassVtable::needs_new_vtable_entry' },
+      what: '列出 Object 的五个可覆写方法作为示意。getClass、wait 和 notify 等 final 方法不能计入可覆写方法。',
+      why: 'HotSpot 在决定是否新增槽时考虑 final、可见性和继承关系。覆写可以复用旧槽。这里用方法名标识槽，不假设物理索引或排列顺序。',
+      next: '看 Shape 如何引入 area、describe 和接口方法 tag。',
+      cite: 'OpenJDK 17 · klassVtable.cpp needs_new_vtable_entry · JVMS §5.4.5、§5.4.6',
       mt: { currentClass: 'Shapes$Shape', classes: [{ name: 'Shapes$Shape', vtable: OBJ_SLOTS }] }
     }),
     // ── 142 ────────────────────────────────────────────────────────────────
@@ -202,49 +197,49 @@
       tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: J('Shapes$Shape', 5, 'abstract double area', 'area'),
       pc: { thread: 'main', klass: 'Shapes$Shape', method: null, bci: null, kind: 'vm', sym: 'instanceKlass::methods_and_parameters' },
-      what: 'Shape 追加三格：area()D → slot 11、describe()String → slot 12、tag()String → slot 13。前两个来自自己的方法表（按 area、describe 的声明序），第三格是 miranda —— 从接口 Resolvable 继承来、自己没实现的那个抽象方法。',
-      why: '为什么需要 miranda：describe() 里那条 `invokevirtual Shapes$Shape.tag` 要求 tag 在 Shape 的 vtable 里有一格，可 Shape 的方法表里根本没有 tag（javac 不给继承来的接口方法生成桥）。HotSpot 于是在布局期把"接口声明、本类未实现"的方法补进 vtable 尾部，这就是 miranda 槽。',
+      what: 'Shape 声明抽象 area 和具体 describe，并从 Resolvable 继承抽象 tag。表中用这三个名字标识分派槽。',
+      why: '这三个示意槽在子类中继续可用。具体实现可以随接收者改变，表的物理索引取决于虚拟机实现。',
       next: '抽象方法也占一格，那一格里放的是什么？',
-      cite: 'JVMS §5.4.3.3 方法解析（第 4 步沿父接口找 tag）、§5.4.6；miranda 方法见 HotSpot instanceKlass.hpp 的 vtable_length / miranda 处理（推演）',
+      cite: 'Shapes.java 与 OpenJDK 17 · klassVtable.cpp',
       mt: { classes: [SHAPE] }
     }),
     // ── 143 ────────────────────────────────────────────────────────────────
     f({
       tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: J('Shapes$Shape', 5, 'abstract double area', 'area'),
-      pc: { thread: 'main', klass: 'Shapes$Shape', method: 'area', bci: null, kind: 'vm', sym: 'vtable[11] = abstract method entry' },
-      what: '★ 槽 11 里放的不是指令：抽象方法在 vtable 里占一格，格子里是一个"抽象方法入口"（跳进去就抛 AbstractMethodError）。Shape 自己 new 不出来，这格通常永远不会被跑。',
+      pc: { thread: 'main', klass: 'Shapes$Shape', method: 'area', bci: null, kind: 'vm', sym: 'vtable[area] = abstract method entry' },
+      what: '★ 槽 area 里放的不是指令：抽象方法在 vtable 里占一格，格子里是一个"抽象方法入口"（跳进去就抛 AbstractMethodError）。Shape 自己 new 不出来，这格通常永远不会被跑。',
       why: '这一格把 s2-load 第 117 帧的"area() 没有 Code 属性"和分派接上了：没有 Code 就不需要方法体地址，但槽位照样要占 —— 否则子类的 area 就没有"同一格"可对。抽象与具象在表里同构，只差格子里那个入口指向什么，这就是多态能在链接期定死槽位的根本原因。',
-      next: 'Circle 来覆写槽 11。',
+      next: 'Circle 来覆写槽 area。',
       cite: 'JVMS §5.4.6 方法表的使用；AbstractMethodError 的抛出点（HotSpot 的 runtime_abstract_method_entry，推演）',
-      mt: { classes: [{ name: 'Shapes$Shape', vtable: SHAPE.vtable, methods: [{ name: 'area', desc: '()D', flags: 'ACC_ABSTRACT', codeLen: null, vtableIndex: SLOT_AREA }] }] }
+      mt: { classes: [{ name: 'Shapes$Shape', vtable: SHAPE.vtable, methods: [{ name: 'area', desc: '()D', flags: 'ACC_ABSTRACT', codeLen: null, vtableSlot: SLOT_AREA }] }] }
     }),
     // ── 144 ────────────────────────────────────────────────────────────────
     f({
       tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: J('Shapes$Circle', 12, 'double area()', 'area'),
-      pc: { thread: 'main', klass: 'Shapes$Circle', method: 'area', bci: null, kind: 'vm', sym: 'vtable[11] = Circle.area 的 Method*' },
-      what: 'Circle 覆写：槽 11 的 Method* 从"抽象入口"换成 `Shapes$Circle.area()D` 的真身，槽号一个字没改；describe 未覆写 → 槽 12 仍指向父类的 Method*；tag → 槽 13 指向自己的。',
+      pc: { thread: 'main', klass: 'Shapes$Circle', method: 'area', bci: null, kind: 'vm', sym: 'vtable[area] = Circle.area 的 Method*' },
+      what: 'Circle 覆写：槽 area 的 Method* 从"抽象入口"换成 `Shapes$Circle.area()D` 的真身，槽名保持不变；describe 未覆写 → 槽 describe 仍指向父类的 Method*；tag → 槽 tag 指向自己的。',
       why: '关键点：Circle 没有新增槽位。它声明的两个实例方法（area、tag）都命中已有格子，所以 Circle 的 vtable 长度 = Shape 的长度 = 14。这就是"子类覆写不改布局"—— 调用点里那个 index=11 的常量，对父类引用和子类引用是同一个数。',
       next: 'Square 也覆写同一格， Method* 却是另一个。',
-      cite: 'JVMS §5.4.5 方法的重写（同一 name+descriptor ⇒ 同一索引）；槽位号推演，见 141/142 帧依据',
+      cite: 'JVMS §5.4.5 方法的重写（同一 name+descriptor ⇒ 同一索引）；示意槽，见 141/142 帧依据',
       mt: { currentClass: 'Shapes$Circle', classes: [CIRCLE] }
     }),
     // ── 145 ────────────────────────────────────────────────────────────────
     f({
       tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: J('Shapes$Square', 19, 'double area()', 'area'),
-      pc: { thread: 'main', klass: 'Shapes$Square', method: 'area', bci: null, kind: 'vm', sym: 'vtable[11] = Square.area 的 Method*' },
-      what: 'Square 的槽 11 = `Shapes$Square.area()D`。把两张表并到一处看：slot 11 在两种类里同号、两个 Method*；slot 12 两种类同一个 Method*（describe 谁都没覆写）；slot 13 又分成两个。',
-      why: '面板只展开"当前类"一张表，所以对照靠切 currentClass + 这张 evidence 里的文本表；两种类在 11/13 两格分道、在 12 格同源 —— 而调用点完全不知道，它只知道 index。这就是 s2-end 第 193（area 那对）与 194（tag 那对）两帧的出处。',
+      pc: { thread: 'main', klass: 'Shapes$Square', method: 'area', bci: null, kind: 'vm', sym: 'vtable[area] = Square.area 的 Method*' },
+      what: 'Square 的槽 area = `Shapes$Square.area()D`。把两张表并到一处看：slot area 在两种类里同号、两个 Method*；slot describe 两种类同一个 Method*（describe 谁都没覆写）；slot tag 又分成两个。',
+      why: '面板只展开"当前类"一张表，所以对照靠切 currentClass + 这张 evidence 里的文本表；两种类在 area/tag 两格分道、在 describe 格同源 —— 而调用点完全不知道，它只知道 index。这就是 s2-end 第 193（area 那对）与 194（tag 那对）两帧的出处。',
       next: '另一张表：itable，接口方法走的是接口偏移。',
-      cite: 'JVMS §5.4.5、§5.4.6；槽位号推演',
+      cite: 'JVMS §5.4.5、§5.4.6；示意槽',
       mt: { currentClass: 'Shapes$Square', classes: [SQUARE] },
-      evidence: { cmd: '推演：两张 vtable 的 11/12/13 格并排', out: [
+      evidence: { summary: '推演：两张 vtable 的 area/describe/tag 格并排', out: [
         'slot  Shape                    Circle                   Square',
-        ' 11   area()D → abstract       → Shapes$Circle.area     → Shapes$Square.area',
-        ' 12   describe()String         → （继承同一个 Method*）',
-        ' 13   tag()String (miranda)    → Shapes$Circle.tag      → Shapes$Square.tag'] }
+        ' area()D → abstract       → Shapes$Circle.area     → Shapes$Square.area',
+        ' describe()String         → （继承同一个 Method*）',
+        ' tag()String (miranda)    → Shapes$Circle.tag      → Shapes$Square.tag'] }
     }),
     // ── 146 ────────────────────────────────────────────────────────────────
     f({
@@ -270,11 +265,11 @@
     }),
     // ── 148 ────────────────────────────────────────────────────────────────
     f({
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes$Shape', 6, 'String describe()', 'describe'),
       pc: { thread: 'main', klass: 'Shapes$Shape', method: 'describe', bci: 1, kind: 'java', sym: 'invokevirtual #7 → Shapes$Shape.tag', target: 'Shapes$Shape.tag()Ljava/lang/String;', cpRef: '#7' },
       what: '★ describe() 的实测字节码：`0 aload_0 / 1 invokevirtual #7 / 4 invokedynamic #13, 0 / 9 areturn`，#7 = Methodref `Shapes$Shape.tag:()Ljava/lang/String;` —— 助记符是 invokevirtual，不是 invokeinterface。',
-      why: '为什么 verified：这一条来自 sources.js 的 instrs，能逐字节复算。它的含义是：javac 看到 `tag()` 的接收者是 this、静态类型是 Shapes$Shape（一个类），于是发 invokevirtual 引用类；只有当静态类型是接口时 javac 才发 invokeinterface。结果 tag() 走的是 vtable[13]（miranda 槽），itable 在这条调用点上根本没被用到。',
+      why: '这一条来自 sources.js 的 instrs，能逐字节复算。它的含义是：javac 看到 `tag()` 的接收者是 this、静态类型是 Shapes$Shape（一个类），于是发 invokevirtual 引用类；只有当静态类型是接口时 javac 才发 invokeinterface。结果 tag() 走的是 vtable[tag]（miranda 槽），itable 在这条调用点上根本没被用到。',
       next: '顺手对个否定证据：整个 Shapes 场景的 javap 里一条 invokeinterface 都没有。',
       cite: 'sources.js methods["describe:()Ljava/lang/String;"].instrs（bci 1 = invokevirtual，operand #7）+ cp #7 Methodref；JVMS §6.5 invokevirtual、§5.4.3.3',
       mt: { currentClass: 'Shapes$Shape', classes: [SHAPE] }
@@ -285,7 +280,7 @@
       src: J('Shapes', 23, 'static void print', 'print'),
       pc: { thread: 'main', klass: 'Shapes', method: 'print', bci: null, kind: 'vm', sym: 'ClassFile::methods[print]' },
       what: 'print 方法体里的三种调用：`4: invokevirtual #13 (Shape.describe)`、`8: invokevirtual #19 (Shape.area)`、`11: invokedynamic #23, 0`，加上外层 main 的 `13: invokespecial #37 (Circle.<init>)` 与 `53: invokestatic #45 (Shapes.print)` —— 四种调用全凑齐了。',
-      why: '两个 invokevirtual 的静态解析目标都是 `Shapes$Shape` 里的方法：describe 没人覆写 → 槽 12 只有一个候选；area 是抽象且被两处覆写 → 槽 11 有两个候选。差别只在字节码上完全看不出来（同一条指令、同一个 #19），这正是本场景的教学靶心。',
+      why: '两个 invokevirtual 的静态解析目标都是 `Shapes$Shape` 里的方法：describe 没人覆写 → 槽 describe 只有一个候选；area 是抽象且被两处覆写 → 槽 area 有两个候选。差别只在字节码上完全看不出来（同一条指令、同一个 #19），这正是本场景的教学靶心。',
       next: '最后对一下 invokespecial 与 invokevirtual 的分派差异。',
       cite: 'sources.js methods["print:(LShapes$Shape;)V"].instrs + Shapes.cp #13/#19/#23/#45；JVMS §6.5 各 invoke* 条目',
       mt: { currentClass: 'Shapes', classes: [{ name: 'Shapes', methods: [{ name: 'print', desc: '(LShapes$Shape;)V', flags: 'ACC_STATIC', codeLen: 20, maxStack: 4, maxLocals: 1 }] }] },
@@ -301,7 +296,7 @@
     }),
     // ── 150 ────────────────────────────────────────────────────────────────
     f({
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes$Circle', 11, 'Circle(double r)', '<init>'),
       pc: { thread: 'main', klass: 'Shapes$Circle', method: '<init>', bci: 1, kind: 'java', sym: 'invokespecial #1 → Shapes$Shape.<init>', target: 'Shapes$Shape.<init>()V', cpRef: '#1' },
       what: 'invokespecial 与 invokevirtual 的分派差异：`1: invokespecial #1 // Shapes$Shape."<init>":()V` 直接把解析后的 Method* 拿来调，绕开 vtable；同样的签名如果写成 invokevirtual，就会在运行时按实际类型再查一次槽。',
@@ -322,13 +317,13 @@
       mt: { currentClass: 'Shapes$Circle', loadedCount: 935, metaspaceUsedKb: 769, classSpaceUsedKb: 67,
             classes: [SHAPE, CIRCLE, SQUARE] },
       maps: { highlight: 'class (anon)' },
-      what: '收图：字段偏移两份（r@16 / side@16，各 24B）+ vtable 三张（Shape / Circle / Square 各 14 格，槽 11 与槽 13 分歧）+ itable 两份（Resolvable 偏移 0）。',
-      why: '这五张表全在 Metaspace 的 Class Space 里，堆一个字节都没占 —— 本阶段堆用量仍是 2097152B，锚点里的六个引导期对象一个没动。增量 2K 属推演（每张 14 格 vtable + InstanceKlass 头）。',
+      what: '收图：字段偏移两份（r@16 / side@16，各 24B）+ vtable 三张（Shape / Circle / Square 各展示 8 格，槽 area 与槽 tag 分歧）+ itable 两份（Resolvable 偏移 0）。',
+      why: '虚表随 InstanceKlass 保存在类元数据中。示意槽仅用于比较继承和覆写，无法从这里推出真实表长或内存大小。',
       next: '阶段 s2-run：main 的第 0 条指令 iconst_2，开始逐条走。',
       cite: '本阶段各帧的 cite 汇总；facts.heap（base 0xfc000000 / 64MB / region 1MB）；design §五 s2-layout 行的收口',
-      evidence: { cmd: '推演汇总（非单条命令）', out: [
+      evidence: { summary: '推演汇总（非单条命令）', out: [
         '字段：Circle.r @16 (D)  |  Square.side @16 (D)  |  size 24B（实测 facts.objSizes）',
-        'vtable：0..10 Object ｜ 11 area ｜ 12 describe ｜ 13 tag(miranda)',
+        'vtable：Object 的可覆写方法示例 ｜ area ｜ describe ｜ tag(miranda)',
         'itable：off 0 → Resolvable.tag → Circle.tag / Square.tag'] }
     })
   );

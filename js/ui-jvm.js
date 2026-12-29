@@ -78,17 +78,13 @@
       Number(a - (state.heap.base || 0)).toString(16).toUpperCase() + '</a>';
   }
 
-  // 上一帧同一线程同一栈帧的操作数栈格数：只比数量决定推/出动画方向，不做任何推演。
-  function prevOps(prev, tid, f) {
-    if (!prev || !prev.threads) return null;
-    var ts = prev.threads, i, j;
-    for (i = 0; i < ts.length; i++) {
-      if (ts[i].tid !== tid) continue;
-      var fs = ts[i].frames || [];
-      for (j = 0; j < fs.length; j++) if (fs[j].klass === f.klass && fs[j].method === f.method) return (fs[j].operands || []).length;
-      return null;
-    }
-    return null;
+  // 按线程、调用深度、方法匹配相邻步骤。
+  function previousFrame(state, prev, tid, depth, frame) {
+    if (!JVM.player.animate(state, prev)) return null;
+    var thread = prev.threads.find(function (t) { return t.tid === tid; });
+    var prior = thread && thread.frames && thread.frames[depth];
+    if (!prior || prior.klass !== frame.klass || prior.method !== frame.method) return null;
+    return prior;
   }
 
   JVM.ui = JVM.ui || {};
@@ -102,8 +98,8 @@
       box.innerHTML = '<div class="jvm-head"><b>运行时数据区</b>' +
         '<span class="lays"><button type=button data-l=single>单线程放大</button><button type=button data-l=side>全线程并排</button></span>' +
         '<span class="tfoc"></span>' +
-        '<span class="oslink">OS 视角同一块内存 → <button type=button data-go=maps>Tab2 进程地址空间</button></span>' +
-        '<span class=note>本栏是 JVMS 概念图 · 常驻显示"执行之前"的布局</span></div>' +
+        '<span class="oslink"><button type=button data-go=maps>地址空间 ↗</button></span>' +
+        '<span class=note>JVMS 概念图</span></div>' +
         '<div class="jvm-body"><div class=jpriv></div><div class=jshare></div></div>';
       [].forEach.call(box.querySelectorAll('.lays button'), function (b) {
         b.addEventListener('click', function () {
@@ -125,10 +121,15 @@
       var priv = this.box.querySelector('.jpriv');
       var share = this.box.querySelector('.jshare');
       var tfoc = this.box.querySelector('.tfoc');
+      var body = this.box.querySelector('.jvm-body');
+      if (!prev || state.scene !== prev.scene || state.changed.first) {
+        priv.scrollTop = share.scrollTop = 0;
+      }
+      body.classList.remove('multi');
       if (!java.length) {
         // 空态只写自己那两格：覆盖 .jvm-body 会把 .jpriv/.jshare 连骨架一起抹掉。
         priv.innerHTML = '<div class="jcol-h">线程私有</div>' +
-          '<div class="todo">java 命令还没进 HotSpot，堆、栈、方法区都还不存在 —— 到步 ~22（Universe::initialize_heap 预留堆）这里才有第一块</div>';
+          '<div class="todo">当前尚未展示 Java 层栈帧。启动线程和本地调用请看上方 PC 与左侧符号。</div>';
         share.innerHTML = this.share(state, prev);
         tfoc.innerHTML = '';
         return;
@@ -139,6 +140,7 @@
       [].forEach.call(this.box.querySelectorAll('.lays button'), function (x) {
         x.className = x.getAttribute('data-l') === self.layout ? 'on' : '';
       });
+      body.classList.toggle('multi', this.layout === 'side' && java.length > 1);
       var foc = state.currentThread;
       for (i = 0; i < java.length; i++) if (java[i].tid === this.focusTid) foc = this.focusTid;
 
@@ -154,6 +156,9 @@
       priv.innerHTML = this.priv(state, java, foc, prev);
       share.innerHTML = this.share(state, prev);
       this.wire(state);
+      priv.querySelectorAll('.orow.pop').forEach(function (el) {
+        el.addEventListener('animationend', function () { el.remove(); }, { once: true });
+      });
       this.scrollToFlash();
     },
 
@@ -219,25 +224,28 @@
         if (rest.length) h += '<div class=otherspin>其余 ' + rest.length + ' 条 Java 线程（点它切过去）</div>' +
           rest.map(function (t) {
             return '<button type=button class="tjump" data-t="' + esc(t.tid) + '"><i class="dot ' + (DOT[t.kind] || '') + '"></i>▸ ' +
-              esc(t.name) + ' <em>' + esc(t.state) + ' · ' + (t.frames ? t.frames.length : 0) + ' 帧</em></button>';
+              esc(t.name) + ' <em>' + esc(t.state) + (t.atSafepoint ? ' · 安全点暂停' : '') + ' · ' + (t.frames ? t.frames.length : 0) + ' 帧</em></button>';
           }).join('');
       }
       return h;
 
       function colFor(state, t, isFoc, side, prev) {
         var pc = t.pc || {};
-        var h = '<div class="jthead"><i class="dot ' + (DOT[t.kind] || '') + '"></i><b>▸ ' + esc(t.name) + '</b>' +
-          '<em>' + esc(t.state) + (t.jniState ? ' · _thread_' + esc(t.jniState) : '') +
-          (t.nid ? ' · nid ' + esc(t.nid) : '') + '</em></div>';
-        h += '<div class=jpc>程序计数器 <b>' + esc(pcText(pc)) + '</b>' + (pc.frozen ? '<span class=frz>VM 栈冻结</span>' : '') + '</div>';
-        var fs = (t.frames || []).slice();
-        h += '<div class=jstack>虚拟机栈 —— ' + fs.length + ' 帧 · 栈 ' + (t.stackKb || 0) + 'K @' + hex(t.stackBase) + '</div>';
+        var fs = t.frames || [];
+        var h = '<div class="jthead"><i class="dot ' + (DOT[t.kind] || '') + '"></i><b>' + esc(t.name) + '</b>' +
+          '<em>' + esc(t.state) + (t.atSafepoint ? ' · 安全点暂停' : '') + '</em></div>';
+        var position = pc.bci == null ? pc.kind === 'native' ? 'native' : '—' : 'BCI ' + pc.bci;
+        h += '<div class=jpc><b>' + (side ? position : esc(pcText(pc))) + '</b>' +
+          (pc.frozen ? '<span class=frz>冻结</span>' : '') + '</div>';
+        h += '<details class=jstack><summary>栈 ' + fs.length + ' 帧 · 详情</summary>' +
+          (t.stackKb || 0) + 'K @' + hex(t.stackBase) + (t.nid ? ' · nid ' + esc(t.nid) : '') +
+          (t.jniState ? ' · _thread_in_' + esc(t.jniState) : '') + (side ? '<br>' + esc(pcText(pc)) : '') + '</details>';
         for (var i = fs.length - 1; i >= 0; i--) {
           var f = fs[i], idxFromTop = fs.length - 1 - i;
-          var key = t.tid + '#' + f.klass + '.' + f.method;
+          var key = t.tid + '#' + f.klass + '.' + f.method + '#' + i;
           var expanded = side ? openMap[key] === true : true;
           h += '<div class="jslot' + (expanded ? ' open' : '') + '">' +
-            frameBox(state, t, f, idxFromTop, fs.length, expanded, key, prevOps(prev, t.tid, f)) + '</div>';
+            frameBox(state, t, f, idxFromTop, fs.length, expanded, key, previousFrame(state, prev, t.tid, i, f)) + '</div>';
         }
         if (!fs.length) h += '<div class="jslot"><div class=frameless>这条线程还没有 Java 栈帧' +
           (t.kind === 'java' ? '（新建 / 已退出）' : '') + '</div></div>';
@@ -249,18 +257,30 @@
         h += '<div class=guard title="栈溢出保护页：maps 里那条 ---p">guard page</div>';
         return h;
       }
-      function frameBox(state, t, f, idxFromTop, total, expanded, key, pOp) {
+      function frameBox(state, t, f, idxFromTop, total, expanded, key, before) {
         var depth = total - idxFromTop;
         var cls = 'frame' + (idxFromTop === 0 ? ' cur' : '');
         var ops = f.operands || [], locs = f.locals || [];
+        var prior = before && before.operands || [];
+        function change(index) {
+          if (!before) return '';
+          if (index >= prior.length) return ' push';
+          var old = prior[index], item = ops[index];
+          return old.val !== item.val || old.sig !== item.sig ? ' changed' : '';
+        }
+        var removed = prior.slice(ops.length);
         var h = '<div class="' + cls + '" data-f="' + esc(key) + '">' +
-          '<div class="fh" data-f="' + esc(key) + '"><b>Frame#' + depth + ' ' + esc(shortCls(f.klass)) + '.' + esc(f.method) + '</b>' +
+          '<div class="fh" data-f="' + esc(key) + '"><b>' +
+          (expanded ? '#' + depth + ' ' + esc(shortCls(f.klass)) + '.' + esc(f.method) : '▸ ' + esc(f.method.split(':')[0])) + '</b>' +
           '<span class=fmeta>locals ' + locs.length + ' · opnd ' + ops.length + ' · bci ' +
           (f.bci === null || f.bci === undefined ? '—' : f.bci) + '</span>' +
           (idxFromTop === 0 ? '<span class=curtag>▸当前</span>' : '') +
           (f.monitored ? '<span class=lock>持有监视器</span>' : '') +
-          (!expanded && ops.length ? '<span class=topv>栈顶 ' + esc(String(ops[ops.length - 1].val).slice(0, 26)) + '</span>' : '') + '</div>';
-        if (!expanded) return h + '</div>';
+          (!expanded ? '<span class="topv' + (ops.length ? change(ops.length - 1) : '') + '">栈顶 ' + (ops.length ? esc(ops[ops.length - 1].val) : '空') + '</span>' : '') + '</div>';
+        var departing = removed.map(function (item) {
+          return '<div class="orow pop" aria-hidden="true">弹出 ' + esc(item.val) + '</div>';
+        }).join('');
+        if (!expanded) return h + departing + '</div>';
         h += '<div class=flabel>局部表（槽位 · 变量名 · 签名 · 值）</div><div class=lrows>';
         if (!locs.length) h += '<div class=none>局部表空（这一帧没有参数与局部变量）</div>';
         for (var i = 0; i < locs.length; i++) {
@@ -273,10 +293,10 @@
         h += '</div>';
         h += '<div class=flabel>操作数栈（栈顶在上 · 每格带签名）</div><div class=orows>';
         if (!ops.length) h += '<div class=none>▒0 空栈 —— 这就是"执行之前"</div>';
-        var dir = pOp === null ? 'push' : (ops.length > pOp ? 'push' : ops.length < pOp ? 'pop' : '');
+        h += departing;
         for (var j = ops.length - 1; j >= 0; j--) {
           var o = ops[j];
-          h += '<div class="orow ' + dir + '"><span class=odep>▒' + (j + 1) + '</span>' +
+          h += '<div class="orow' + change(j) + '"><span class=odep>▒' + (j + 1) + '</span>' +
             '<span class=oval>' + valHtml(state, o.val === undefined ? '—' : o.val) + '</span>' +
             '<span class=sig>' + esc(o.sig || '—') + '</span></div>';
         }
@@ -301,14 +321,14 @@
           (hp.regionSize && HQ.regionCountCheck ? ' ×' + HQ.regionCountCheck + ' 个' : '') +
           ' · used ' + bytes(hp.used || 0) +
           ' · TLAB top ' + hexLow(hp.tlab && hp.tlab.top) + ' / end ' + hexLow(hp.tlab && hp.tlab.end) +
-          ' <span title="TLAB 是每条线程一份：这一行只是当前分配线程的水位；水位之上的格子属于别的线程，或解析期的非 TLAB 分配">（TLAB 每线程一份）</span>' +
+          ' <span title="TLAB 是每条线程一份：这一行只是当前分配线程的水位；水位之上的格子属于别的线程，或解析期的非 TLAB 分配">（示意偏移 · 每线程一份）</span>' +
           ' · gen ' + esc(hp.gen || '—') + ' · GC ' + (hp.gcCount || 0) + ' 次</div>' +
           '<div class=hp2>压缩指针 <b>' + esc(HQ.coopMode || '—') + '</b>（-XX:+UseCompressedOops 实测 ' +
           (F.flags && F.flags.UseCompressedOops ? 'true' : '—') + '）· klass 用 ' + esc(HQ.coopMode || '—') +
           ' 压缩 · 堆顶 ' + esc(HQ.endHex || '—') + ' · heapBaseMinAddress ' + bytes(F.flags && F.flags.HeapBaseMinAddress) +
           ' → 所以 base 落在 0xfc000000 而非 0</div>';
       }
-      if (state.changed.gc) h += '<div class=gcpulse>本帧发生一次 GC（堆整块闪一次）</div>';
+      if (state.changed.gc) h += '<div class=gcpulse>GC 计数已更新</div>';
 
       var byGen = {};
       for (i = 0; i < hp.objs.length; i++) {
@@ -381,7 +401,9 @@
   }
 
   function objCell(state, o, prev) {
-    var chg = state.changed.objs.indexOf(o.addr) >= 0;
+    var old = prev && prev.heap.objs.find(function (item) { return item.addr === o.addr; });
+    var chg = JVM.player.animate(state, prev) && state.changed.objs.indexOf(o.addr) >= 0 &&
+      JSON.stringify(old) !== JSON.stringify(o);
     var off = o.addr - (state.heap.base || 0);
     var jol = jolSize(o.cls), jolTag = '';
     if (jol !== undefined && o.size !== undefined) {
@@ -477,7 +499,7 @@
     for (i = 0; i < cp.length; i++) {
       var e = cp[i], here = refs.indexOf(String(e.idx)) >= 0;
       var isRef = cpRef !== null && cpRef === String(e.idx);
-      var wasUnres = prev && prev.no !== state.no && justResolved(prev, c.name, e);
+      var wasUnres = JVM.player.animate(state, prev) && justResolved(prev, c.name, e);
       h += '<div class="cpitem' + (isRef ? ' cur' : here ? ' used' : '') + (wasUnres ? ' res' : '') + '">' +
         '<span class=cidx>#' + e.idx + '</span><span class=ckind>' + esc(e.kind || '—') + '</span>' +
         '<span class=cval>' + esc(e.text === undefined ? (e.value === undefined ? '—' : String(e.value)) : e.text) + '</span>' +
@@ -506,9 +528,10 @@
         '<span class=kflag>' + esc(m.flags || '') + '</span>' +
         (nat ? '<span class=nocode>无 Code 属性</span>' : '<span class=clen>code_length=' + m.codeLen + '</span>') +
         (m.maxStack !== undefined && m.maxStack !== null ? '<span class=clen>max_stack ' + m.maxStack + ' · max_locals ' + m.maxLocals + '</span>' : '') +
-        (m.vtableIndex !== undefined ? '<span class=vix>vtable[' + m.vtableIndex + ']</span>' : '') +
-        (m.entryPoint ? '<span class=ep>entry_point ' + esc(m.entryPoint) + '</span>' : '') +
-        (m.binding ? '<span class=ep>binding ' + esc(m.binding) + '</span>' : '') + '</div>';
+        (m.vtableSlot !== undefined ? '<span class=vix>vtable[' + esc(m.vtableSlot) + ']</span>' : '') +
+        (m.entryPoint ? '<span class=ep>本地入口 ' + esc(m.entryPoint) + '</span>' : '') +
+        (m.bound ? '<span class=ep>' + esc(m.bound) + '</span>' : '') +
+        (m.binding ? '<span class=ep>候选符号 ' + esc(m.binding) + '</span>' : '') + '</div>';
     }
     if (!ms.length && c.methodsCount) h += '<div class=none>帧未给方法表内容（' + c.methodsCount + ' 项）</div>';
 
@@ -533,16 +556,16 @@
   // 槽位数组：self = 声明这个槽的类，target = 实际落进去的 Method*；覆写关系用同一条色带。
   function vtableBox(state, c) {
     var vt = c.vtable || [];
-    if (!vt.length) return '<div class=sub>vtable <span class=none>帧未给（static/final 与接口方法不在 vtable）</span></div>';
-    var vix = state.pc && state.pc.vtableIndex;
+    if (!vt.length) return '<div class=sub>vtable <span class=none>本步未展开虚方法表</span></div>';
+    var vix = state.pc && state.pc.vtableSlot;
     var colors = {}, pal = ['c1', 'c2', 'c3', 'c4'], n = 0, i;
     for (i = 0; i < vt.length; i++) if (!colors[vt[i].self]) colors[vt[i].self] = pal[(n++) % 4];
-    var h = '<div class=sub>vtable ' + vt.length + ' 槽（slot → Method*' +
-      (vix !== undefined && vix !== null ? ' · <b>本帧分派槽 ' + vix + '</b>' : '') + '）</div><div class=vgrid>';
+    var h = '<div class=sub>vtable ' + vt.length + ' 个示意槽（名称 → Method*' +
+      (vix !== undefined && vix !== null ? ' · <b>本帧分派槽 ' + esc(vix) + '</b>' : '') + '）</div><div class=vgrid>';
     for (i = 0; i < vt.length; i++) {
       var v = vt[i], over = v.target && String(v.target).indexOf(String(v.self)) !== 0;
       h += '<div class="vslot' + (over ? ' ov' : '') + (v.abstract ? ' abs' : '') + ' ' + colors[v.self] +
-        (vix === v.slot ? ' hit' : '') + '"><span class=vno>' + v.slot + '</span>' +
+        (vix === v.slot ? ' hit' : '') + '"><span class=vno>' + esc(v.slot) + '</span>' +
         '<span class=vself>' + esc(shortCls(v.self) + '.' + v.m) + '</span>' +
         '<span class=varrow>' + (v.target ? '→' : '·') + '</span>' +
         '<span class=vtag>' + esc(v.target ? v.target : (v.abstract ? 'abstract 入口' : '未覆写')) + '</span>' +

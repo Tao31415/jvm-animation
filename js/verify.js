@@ -336,9 +336,14 @@
           if (M2) {
             var ins2 = instrOf(M2, s2.bci);
             assert(!!ins2, 'V2 帧 ' + i + '：' + s2.cls + '::' + s2.method + ' 的字节码表里没有 bci ' + s2.bci);
-            if (ins2 && s2.expect !== undefined)
+            if (ins2) assert(M2.bciToLine && M2.bciToLine[s2.bci] !== undefined,
+              'V2 帧 ' + i + '：缺少 bci ' + s2.bci + ' 的源码行映射');
+            if (ins2 && s2.line != null) assert(M2.bciToLine && M2.bciToLine[s2.bci] === s2.line,
+              'V2 帧 ' + i + '：声明的行号与 LineNumberTable 不符');
+            if (ins2 && s2.expect !== undefined) {
               var head = (ins2.op || '') + (ins2.operand ? ' ' + ins2.operand : '');
               assert(matches(head, s2.expect), 'V2 帧 ' + i + '：bci ' + s2.bci + ' 实得「' + head + '」期望前缀「' + s2.expect + '」');
+            }
           }
         }
       }
@@ -474,6 +479,17 @@
     if (!hasSources()) { G.V4 = 'SKIP'; skip('V4', 'js/data/sources.js 未就绪'); }
     else {
       G.V4 = 'PASS';
+      // PrintStream.writeln normal path. The owner changes AFTER enter / exit.
+      ST.forEach(function (state) {
+        if (state.phase !== 'runhello') return;
+        state.threads.forEach(function (thread) {
+          (thread.frames || []).forEach(function (frame) {
+            if (frame.klass !== 'java/io/PrintStream' || frame.method !== 'writeln:(Ljava/lang/String;)V') return;
+            assert(!!frame.monitored === (frame.bci > 3 && frame.bci <= 52),
+              'V4 帧 ' + state.no + '：writeln 持锁状态与执行前 BCI ' + frame.bci + ' 不符');
+          });
+        });
+      });
       var selfBad = V4_selfTest();
       assert(!selfBad.length, 'V4 ' + selfBad.join('）\n ✗ V4 '));
       note('V4 自证（不读数据文件，永远跑）：' + (selfBad.length ? '✗ 见失败清单' :
@@ -669,10 +685,20 @@
     for (i = 0; i < ST.length; i++) {
       var hp = ST[i].heap, sc9 = ST[i].scene;
       if (!hp.size) { lastUsed[sc9] = 0; continue; }
+      var regions = {};
       var hits = 0;
       for (var oi = 0; oi < hp.objs.length; oi++) {
         var o9 = hp.objs[oi], sum = 0, li;
         for (li = 0; li < (o9.layout || []).length; li++) sum += o9.layout[li].sz;
+        if (hp.regionSize > 0 && o9.gen) {
+          var startRegion = Math.floor((o9.addr - hp.base) / hp.regionSize);
+          var lastRegion = Math.floor((o9.addr + o9.size - 1 - hp.base) / hp.regionSize);
+          for (var region = startRegion; region <= lastRegion; region++) {
+            assert(!regions[region] || regions[region] === o9.gen,
+              'V9 帧 ' + i + '：G1 区域 ' + region + ' 混放 ' + regions[region] + ' 与 ' + o9.gen);
+            regions[region] = o9.gen;
+          }
+        }
         assert(o9.addr % 8 === 0, 'V9 帧 ' + i + '：对象地址 0x' + o9.addr.toString(16) + ' 未 8 字节对齐');
         assert(o9.addr >= hp.base && o9.addr + o9.size <= hp.base + hp.size,
           'V9 帧 ' + i + '：对象 0x' + o9.addr.toString(16) + '+' + o9.size + ' 出了堆范围');
@@ -720,7 +746,7 @@
       var s9b = ST[i9b], hp9b = s9b.heap || {}, tl9b = hp9b.tlab || {};
       var fTl = frames[i9b].heap && frames[i9b].heap.tlab;      // 只有帧自己 patch 了 top 才算一次"换水位"
       if (tl9b.top) {
-        if (!(hp9b.base <= tl9b.top && (!tl9b.end || tl9b.top <= tl9b.end))) tlabBad.push(i9b + ' top=' + tl9b.top);
+        if (!(hp9b.base <= tl9b.top && (!tl9b.end || (tl9b.top <= tl9b.end && tl9b.end <= hp9b.base + hp9b.size)))) tlabBad.push(i9b + ' top=' + tl9b.top);
         if (fTl && fTl.top !== undefined) {
           tlabPatched++;
           var kk9b = s9b.scene + '::' + ((frames[i9b].pc && frames[i9b].pc.thread) || '-'), pv9b = tlabLast[kk9b];
@@ -905,12 +931,21 @@
       }
       for (i4 = 0; i4 < frames.length; i4++) {
         var p4 = frames[i4].pc || {};
-        if (p4.vtableIndex === undefined || p4.vtableIndex === null) continue;
+        if (p4.vtableSlot === undefined || p4.vtableSlot === null) continue;
         if (!p4.klass || !p4.method || p4.bci === null || p4.bci === undefined) continue;
+        if (p4.klass === 'Shapes' && p4.method === 'print' && p4.bci === 8 && !p4.targets) {
+          var recv = ST[i4].threads.filter(function (t) { return t.tid === 'main'; })[0];
+          var print = recv && recv.frames[recv.frames.length - 1];
+          var args = print && print.operands || [];
+          var ref = /@0x([0-9a-f]+)/i.exec((args[args.length - 1] || {}).val || '');
+          var actual = ref && ST[i4].heap.objs.find(function (o) { return o.addr === ST[i4].heap.base + parseInt(ref[1], 16); });
+          assert(p4.cpRef === '#19' && p4.vtableSlot === 'area' && actual &&
+            mhead(p4.target) === actual.cls + '.area', 'V11 帧 ' + i4 + '：area 分派与实际接收者不符');
+        }
         k4 = p4.klass + '::' + p4.method + '@' + p4.bci + '@' + (p4.cpRef || '');
-        g4 = sites[k4] || (sites[k4] = { no: [], idx: {}, targets: null, pcIdx: p4.vtableIndex });
+        g4 = sites[k4] || (sites[k4] = { no: [], idx: {}, targets: null, pcIdx: p4.vtableSlot });
         g4.no.push(i4);
-        g4.idx[p4.vtableIndex] = (g4.idx[p4.vtableIndex] || 0) + 1;
+        g4.idx[p4.vtableSlot] = (g4.idx[p4.vtableSlot] || 0) + 1;
         if (p4.targets) g4.targets = p4.targets;
       }
       var n4 = 0;
@@ -925,7 +960,7 @@
           '）—— 同一 CP 项的同一槽位才叫多态');
         v11('S2 双分派目标互不相同 ' + k4, uniq.length >= 2,
           'V11 帧 ' + g4.no.join('/') + '：' + k4 + ' 的 pc.targets 给不出两个互不相同的目标，实得 ' + JSON.stringify(g4.targets));
-        // 对照帧写的每个「方法 @步N」都必须与那一帧的 pc.target / vtableIndex 对得上
+        // 对照帧写的每个「方法 @步N」都必须与那一帧的 pc.target / vtableSlot 对得上
         // （方法名比到左括号为止：帧里 descriptor 有写 `Ljava/lang/String;` 也有写 `String` 的，比全串只会逼填帧的人统一写法）
         g4.targets.forEach(function (s) {
           var mm = /(.*)\s*@步(\d+)\s*$/.exec(String(s));
@@ -934,11 +969,11 @@
           if (!p) { assert(false, 'V11：' + k4 + ' 的 pc.targets 指向步 ' + no4 + '，那一帧不存在'); return; }
           assert(typeof p.target === 'string' && (p.target.indexOf(mm[1]) === 0 || mhead(p.target) === mhead(mm[1])),
             'V11 帧 ' + no4 + '：对照帧（' + k4 + '）说这一步分派到「' + mm[1] + '」，那一帧的 pc.target 实为「' + p.target + '」');
-          assert(p.vtableIndex === g4.pcIdx, 'V11 帧 ' + no4 + '：vtable 槽位 ' + p.vtableIndex + ' 与对照帧的 ' + g4.pcIdx + ' 不符');
+          assert(p.vtableSlot === g4.pcIdx, 'V11 帧 ' + no4 + '：vtable 槽位 ' + p.vtableSlot + ' 与对照帧的 ' + g4.pcIdx + ' 不符');
         });
       }
       v11('S2 有可查的双分派对照帧', n4 > 0,
-        'V11：全表没有任何一帧带 pc.targets + vtableIndex，"两次 invokevirtual 目标不同、槽位相同"这条无从抽查');
+        'V11：全表没有任何一帧带 pc.targets + vtableSlot，"两次 invokevirtual 目标不同、槽位相同"这条无从抽查');
     })();
 
     // (5) S3：w1 / w2 的 stackBase 必须互不相同，且等于 facts.threads 的实测栈顶

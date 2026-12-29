@@ -1,6 +1,6 @@
 // 阶段 s4-env（14 帧 / 步 328–341）：nativeUpper 走完整链路 —— (*env)->GetStringUTFChars（函数表实测第 169 项、
 // env 是指针的指针）→ malloc 出来的 UTF-8 缓冲 → char out[128] 在 native 栈上 → 逐字符转大写 →
-// ReleaseStringUTFChars(170) → NewStringUTF(167) 回到 Java 堆 → 局部引用表随 HandleMark 进/出。
+// ReleaseStringUTFChars(170) → NewStringUTF(167) 回到 Java 堆 → 局部引用表有效期。
 // 索引一律读 facts.jniTable.byName（extract-jni.mjs 从 jni.h 的 struct JNINativeInterface_ 数出来的实测值），不写死。
 // 规则 F1：329/330/331 是解释器派发帧；332 之后全是 native 口径，Java 帧冻结在 bci 13。
 
@@ -10,7 +10,7 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var H = JVM.HEAP;
   var A = JVM.heapAddr;
   var F = JVM.FACTS || {};
@@ -63,12 +63,12 @@
       { name: 'nativeAdd', desc: '(II)I', flags: 'ACC_PRIVATE, ACC_STATIC, ACC_NATIVE', codeLen: null,
         entryPoint: 'libjnidemo.so+0x' + ADD_OFF.toString(16), bound: '已绑并已执行一次' },
       { name: 'nativeUpper', desc: '(Ljava/lang/String;)Ljava/lang/String;', flags: 'ACC_PRIVATE, ACC_STATIC, ACC_NATIVE',
-        codeLen: null, binding: 'Java_JniDemo_nativeUpper', entryPoint: 'libjnidemo.so+0x' + UP_OFF.toString(16), bound: '查找式已绑定' },
+        codeLen: null, binding: 'Java_JniDemo_nativeUpper', entryPoint: null, bound: '尚未绑定' },
       { name: 'main', desc: '([Ljava/lang/String;)V', flags: 'ACC_PUBLIC, ACC_STATIC', codeLen: 26, maxStack: 3, maxLocals: 2 },
       { name: '<clinit>', desc: '()V', flags: 'ACC_STATIC', codeLen: 6, maxStack: 1, maxLocals: 0 }],
     cp: [{ idx: 7, kind: 'Methodref', text: 'JniDemo.nativeAdd:(II)I', state: 'resolved' },
-         { idx: 13, kind: 'Fieldref', text: 'java/lang/System.out:Ljava/io/PrintStream;', state: 'resolved' },
-         { idx: 19, kind: 'String', text: 'hello from jni', state: 'resolved' },
+         { idx: 13, kind: 'Fieldref', text: 'java/lang/System.out:Ljava/io/PrintStream;', state: 'unresolved' },
+         { idx: 19, kind: 'String', text: 'hello from jni', state: 'unresolved' },
          { idx: 21, kind: 'Methodref', text: 'JniDemo.nativeUpper:(Ljava/lang/String;)Ljava/lang/String;', state: 'unresolved' },
          { idx: 25, kind: 'InvokeDynamic', text: '#0:makeConcatWithConstants:(Ljava/lang/String;I)Ljava/lang/String;', state: 'unresolved' },
          { idx: 29, kind: 'Methodref', text: 'java/io/PrintStream.println:(Ljava/lang/String;)V', state: 'unresolved' },
@@ -85,7 +85,7 @@
   function O(val, sig) { return { val: val, sig: sig }; }
   var ARGS = L(0, 'args', '[Ljava/lang/String;', 'String[]@0x1040（长度 0）');
   var N1 = L(1, 'n', 'I', '42');
-  var PS = O('PrintStream@0x200（System.out）', 'Ljava/io/PrintStream;');
+  var PS = O('PrintStream@0x100200（System.out）', 'Ljava/io/PrintStream;');
   var STR_IN = O('String "hello from jni"@0x1130', 'Ljava/lang/String;');
   // 跨边界期间被冻住的那一帧：bci 13、两格（PrintStream + 待传的 String）
   var FROZEN = [fr('JniDemo', 'main', 13, [ARGS, N1], [PS, STR_IN], '#21')];
@@ -136,7 +136,7 @@
       src: { kind: 'byte', cls: 'JniDemo', method: 'main', bci: 8, expect: 'getstatic' },
       pc: { thread: 'main', klass: 'JniDemo', method: 'main', bci: 8, kind: 'java', cpRef: '#13' },
       threads: { upsert: [thread({ bci: 8, frames: [fr('JniDemo', 'main', 8, [ARGS, N1], [], '#13')] })] },
-      mt: { classes: [{ name: 'JniDemo', cp: [{ idx: 13, kind: 'Fieldref', text: 'java/lang/System.out:Ljava/io/PrintStream;', state: 'resolved' }] }] },
+      mt: { currentClass: 'JniDemo' },
       what: '`7: istore_1` 的效果：42 进了 slot1（作用域正好从 bci 8 开始），操作数栈清空。现在站在 `8: getstatic #13 // Field java/lang/System.out`。',
       why: '这一帧同时示范两件事：istore 弹一格写一槽（栈深 1→0），以及"局部表按作用域出现"—— n 只因为 bci 8 才够到 LocalVariableTable 里 start=8 那条记录才画得出来。',
       next: '下一帧栈上多一格 PrintStream（引导期就建好的那个 System.out）。',
@@ -144,14 +144,15 @@
     },
     // ── 330 ────────────────────────────────────────────────────────────────
     {
+      mt: { classes: [{ name: 'JniDemo', cp: [{ idx: 13, kind: 'Fieldref', text: 'java/lang/System.out:Ljava/io/PrintStream;', state: 'resolved' }] }] },
       scene: 'jni', phase: 's4-env', tag: 'verified', layer: 'jvms', focus: 'jvm',
       src: { kind: 'byte', cls: 'JniDemo', method: 'main', bci: 11, expect: 'ldc' },
       pc: { thread: 'main', klass: 'JniDemo', method: 'main', bci: 11, kind: 'java', cpRef: '#19' },
       threads: { upsert: [thread({ bci: 11, frames: [fr('JniDemo', 'main', 11, [ARGS, N1], [PS], '#19')] })] },
-      what: 'getstatic 落定：栈上一格 PrintStream@0x200（S1 里 System.<clinit> + setOut0 建好的那个，本帧不分配任何东西）。现在站在 `11: ldc #19 // String hello from jni`。',
+      what: 'getstatic 落定：栈上一格 PrintStream@0x100200（S1 里 System.<clinit> + setOut0 建好的那个，本帧不分配任何东西）。现在站在 `11: ldc #19 // String hello from jni`。',
       why: '#19 仍是 unresolved —— 字符串字面量要等第一次 ldc 才实例化并 intern，所以下一帧堆上才长出这一对对象。这与 282 帧的 "jnidemo" 完全同构。',
-      next: 'ldc 之后栈上两格，正好是 nativeUpper 要的全部参数。',
-      cite: 'sources.js main.instrs bci 8/11；JVMS §6.5 getstatic、§5.4.3 ldc 的字符串常量解析；JVM.READY.objs 的 java/io/PrintStream@0x200'
+      next: 'ldc 将压入 nativeUpper 的唯一显式参数。栈底的 PrintStream 留给后面的 println。',
+      cite: 'sources.js main.instrs bci 8/11；JVMS §6.5 getstatic、§5.4.3 ldc 的字符串常量解析；JVM.READY.objs 的 java/io/PrintStream@0x100200'
     },
     // ── 331 ────────────────────────────────────────────────────────────────
     {
@@ -160,11 +161,10 @@
       pc: { thread: 'main', klass: 'JniDemo', method: 'main', bci: 13, kind: 'java', cpRef: '#21' },
       threads: { upsert: [thread({ bci: 13, frames: [fr('JniDemo', 'main', 13, [ARGS, N1], [PS, STR_IN], '#21')] })] },
       heap: { used: used(HELLO_TOP), tlab: tlab(HELLO_TOP), upsert: HELLO },
-      mt: { classes: [{ name: 'JniDemo', cp: [{ idx: 19, kind: 'String', text: 'hello from jni', state: 'resolved' },
-        { idx: 21, kind: 'Methodref', text: 'JniDemo.nativeUpper:(Ljava/lang/String;)Ljava/lang/String;', state: 'resolved' }] }] },
-      what: 'ldc #19 的效果：堆上长出 String"hello from jni"@0x1130 + byte[14]@0x1148（24+32=56B，TLAB top 0x1130→0x1168），#19/#21 都变 resolved；现在栈上两格，即将执行 `13: invokestatic #21`。',
-      why: 'byte[14] 是 32B 而不是 30B：头 16 + 14 字节向上取整到 8 的倍数（ObjectAlignmentInBytes=8，压缩 oops 下 klass 只占 4B）。14 个字符全是 LATIN1，coder=0。',
-      next: '这一次跨边界要带一个对象引用过去 —— 局部引用表要登场了。',
+      mt: { classes: [{ name: 'JniDemo', cp: [{ idx: 19, state: 'resolved' }] }] },
+      what: 'ldc 已压入字符串参数。BCI 13 即将执行 invokestatic #21，nativeUpper 尚未解析和绑定。',
+      why: '前一次 nativeAdd 的查找结果仅对它自己有效。#21 将解析到另一个 Java 方法，并单独绑定本地实现。',
+      next: 'main 冻结在 BCI 13，查看 jstring 参数。',
       cite: 'sources.js main.instrs bci 11/13 + cp #19/#21；facts.flags（UseCompressedOops/ObjectAlignmentInBytes）；facts.objSizes["java/lang/String"]=24',
       evidence: { cmd: 'javap -c -p JniDemo.class', out: [
         '      11: ldc           #19   // String hello from jni',
@@ -172,23 +172,29 @@
     },
     // ── 332 跨进 nativeUpper ───────────────────────────────────────────────
     {
+      mt: { classes: [{ name: 'JniDemo',
+        cp: [{ idx: 21, state: 'resolved', resolvedTo: 'JniDemo.nativeUpper:(Ljava/lang/String;)Ljava/lang/String;' }],
+        methods: K_JNIDEMO.methods.map(function (m) {
+          return m.name === 'nativeUpper' ? Object.assign({}, m, {
+            entryPoint: 'libjnidemo.so+0x' + UP_OFF.toString(16), bound: '已绑定' }) : m;
+        }) }] },
       scene: 'jni', phase: 's4-env', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'native', cls: 'jnidemo.c', method: 'Java_JniDemo_nativeUpper', line: 21, expect: 'JNIEXPORT jstring JNICALL' },
       pc: natPc({ args: 'rdi=env rsi=jclass rdx=jstring（句柄，不是 char*）', ret: '—' }),
       currentThread: 'main',
       threads: { upsert: [thread({ state: 'NATIVE', pc: natPc({ args: 'rdi=env rsi=jclass rdx=jstring（句柄，不是 char*）', ret: '—' }),
         nativeFrames: natFrames() })] },
-      what: '第二次跨边界：`Java_JniDemo_nativeUpper`（实测 +0x' + UP_OFF.toString(16) + '、函数体 428 字节，比 nativeAdd 的 47B 大将近十倍）。VM 栈冻结在 main/bci 13，状态位直接翻到 _thread_in_native。',
+      what: '第二次调用。#21 已解析到 nativeUpper，本地函数已绑定。Java 栈停在 BCI 13，C 侧通过 jstring 引用输入字符串。',
       why: '第三个参数 rdx 装的**不是** char*，也不是对象指针，而是一个 jstring —— JNI 局部引用。Java 侧一切就绪（两格实参还在冻结的帧上），C 侧却只能隔着句柄说话。',
-      next: '先看清这个句柄从哪来：HandleMark 进栈。',
+      next: '展开局部引用的寿命。',
       cite: 'facts.so.dynsyms（Java_JniDemo_nativeUpper value=0x' + UP_OFF.toString(16) + ' size=428）；jnidemo.c:21（sources.js 实测行）',
       evidence: { cmd: 'cat jni/jnidemo.c', out: [
         'JNIEXPORT jstring JNICALL Java_JniDemo_nativeUpper(JNIEnv *env, jclass c, jstring s) {' ] }
     },
-    // ── 333 HandleMark / 局部引用表 ────────────────────────────────────────
+    // ── 333 局部引用表 ────────────────────────────────────────
     {
       scene: 'jni', phase: 's4-env', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
-      src: { kind: 'native', cls: 'jnidemo.c', method: 'Java_JniDemo_nativeUpper', note: 'HandleMark 进入：JNIHandleBlock 建起来' },
+      src: { kind: 'native', cls: 'jnidemo.c', method: 'Java_JniDemo_nativeUpper', line: 21, note: 'JNI 局部引用' },
       pc: natPc({ args: 'rdi=env rsi=jclass rdx=jstring', ret: '—',
                   handleTable: ['[0] jstring → String@0x1130（参数 s）'] }),
       currentThread: 'main',
@@ -196,10 +202,10 @@
         pc: natPc({ args: 'rdi=env rsi=jclass rdx=jstring', ret: '—',
                     handleTable: ['[0] jstring → String@0x1130（参数 s）'] }),
         nativeFrames: natFrames() })] },
-      what: 'wrapper 进 .so 之前先压一个 **HandleMark**：本线程的 JNIHandleBlock 从这里开始分配，jstring 参数占第 0 格。顶栏「局部引用表」chip 此刻是 ▒1。',
-      why: '为什么非要有这张表：native 期间 GC 照样能跑（321 帧刚把线程从安全点名单里摘掉），对象可能被移动 —— 句柄表让 GC 只需改表项，而不必去改 C 的寄存器/栈。代价是"引用不能跨调用保存"：出了这个 HandleMark 句柄就作废，想留得要 NewGlobalRef（表第 ' + n('NewGlobalRef') + ' 项）。',
+      what: '参数 s 是 JNI 局部引用。图中的编号用来区分传入的引用和稍后由 NewStringUTF 返回的引用。',
+      why: '解释器可以利用栈槽传递对象参数。JNIHandleBlock 管理由 JNI 创建的局部引用，不能把两个示意编号理解为连续的物理表项。',
       next: '现在拿字符串内容：(*env)->GetStringUTFChars。',
-      cite: 'JNI 规范 §4.1/§4.5（局部引用与 HandleMark 语义）；hotspot 的 JNIHandleBlock（inferred）；facts.jniTable.byName.NewGlobalRef=' + n('NewGlobalRef')
+      cite: 'JNI Design · Local References · HotSpot 17 x86 · templateInterpreterGenerator_x86.cpp generate_native_entry'
     },
     // ── 334 函数表寻址链 ───────────────────────────────────────────────────
     {
@@ -247,7 +253,7 @@
     },
     // ── 336 native 栈上的数组 ──────────────────────────────────────────────
     {
-      scene: 'jni', phase: 's4-env', tag: 'verified', layer: 'os', focus: 'maps',
+      scene: 'jni', phase: 's4-env', tag: 'inferred', layer: 'os', focus: 'maps',
       src: { kind: 'cpp', cls: 'jnidemo.c', file: 'jnidemo.c', line: 26, expect: 'char   out[128];' },
       pc: natPc({ args: 'u=char*', ret: 'out[128]（本帧的栈上数组）',
                   handleTable: ['[0] jstring → String@0x1130（参数 s）'] }),
@@ -264,7 +270,7 @@
     },
     // ── 337 转大写循环 ─────────────────────────────────────────────────────
     {
-      scene: 'jni', phase: 's4-env', tag: 'verified', layer: 'os', focus: 'jvm',
+      scene: 'jni', phase: 's4-env', tag: 'inferred', layer: 'os', focus: 'jvm',
       src: { kind: 'cpp', cls: 'jnidemo.c', file: 'jnidemo.c', line: 31, expect: "out[i] = (char)((ch >= '" },
       pc: natPc({ args: 'u="hello from jni" i=0..13', ret: 'out[] = "HELLO FROM JNI"（未加结尾 0）',
                   handleTable: ['[0] jstring → String@0x1130（参数 s）'] }),
@@ -280,7 +286,7 @@
     },
     // ── 338 ReleaseStringUTFChars ──────────────────────────────────────────
     {
-      scene: 'jni', phase: 's4-env', tag: 'verified', layer: 'hotspot', focus: 'maps',
+      scene: 'jni', phase: 's4-env', tag: 'inferred', layer: 'hotspot', focus: 'maps',
       src: { kind: 'cpp', cls: 'jnidemo.c', file: 'jnidemo.c', line: 35, expect: '(*env)->ReleaseStringUTFChars' },
       pc: natPc({ args: 'rdi=env rsi=jstring rdx=char*', ret: '（缓冲已归还）',
                   table: { index: idx('ReleaseStringUTFChars'), name: 'ReleaseStringUTFChars' },
@@ -328,13 +334,13 @@
         nativeFrames: natFrames() })] },
       heap: { used: used(UPPER_TOP), tlab: tlab(UPPER_TOP), upsert: UPPER },
       what: 'NewStringUTF 落定：Java 堆上长出 String"HELLO FROM JNI"@0x1168 + byte[14]@0x1180（24+32=56B），句柄挂进局部引用表第 1 格；rax 装的就是这格的引用值，不是对象指针。',
-      why: '此刻堆上同时有"输入 hello from jni"与"输出 HELLO FROM JNI"两对 String —— 一次跨边界的字符串往返在堆上留下的全部痕迹。表第 0 格还活着，因为参数 s 的生命周期属于这个 HandleMark，不由 NewStringUTF 决定。',
+      why: '输入和返回值在本地方法执行期间都是有效的局部引用。Java 堆内的对象可以在本地方法返回后继续存在。',
       next: '收口：函数表全景 + 一次 JNI 调用一共查了几张表。',
       cite: 'jniutil.cpp 的 NewStringUTFImpl（inferred）；facts.objSizes["java/lang/String"]=24；对象尺寸按压缩 oops 推演'
     },
     // ── 341 函数表全景 ─────────────────────────────────────────────────────
     {
-      scene: 'jni', phase: 's4-env', tag: 'verified', layer: 'hotspot', focus: 'jvm',
+      scene: 'jni', phase: 's4-env', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'native', cls: 'jnidemo.c', method: 'Java_JniDemo_nativeUpper', note: '本函数一共查了 4 次函数表' },
       pc: natPc({ args: '—', ret: 'rax=jstring（局部引用 [1]）',
                   table: { index: idx('NewStringUTF'), name: 'NewStringUTF', usedInThisCall: 4 },

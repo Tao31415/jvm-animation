@@ -49,3 +49,5 @@
 .layer-hint { color: #4d5763; font-size: var(--fs-ruler); }
 .layer-body { color: #9fb3c8; font-size: var(--fs-ruler); margin-top: 1px; border-left: 2px solid var(--accent); padding-left: 5px; }
 .layer-body b { color: var(--accent); font-weight: normal; }
+.statusbar .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.statusbar .chip.view { flex: none; white-space: nowrap; }

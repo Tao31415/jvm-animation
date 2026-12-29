@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// jvm-animation/tools/extract-jni.mjs
+// tools/extract-jni.mjs
 // GENERATED inputs for js/data/facts.js — the *native* half of the evidence:
 // `so` (the real ELF facts of libjnidemo.so, measured after really loading it)
 // and `jniTable` (the JNIEnv function-table indices, COUNTED out of jni.h).
 //
-//   node jvm-animation/tools/extract-jni.mjs            # replays the stored capture
-//   node jvm-animation/tools/extract-jni.mjs --refresh  # re-measures in WSL
+//   node tools/extract-jni.mjs            # replays the stored capture
+//   node tools/extract-jni.mjs --refresh  # re-measures in WSL
 //
 // Commands behind the two keys (implementation doc §十, last two rows):
 //   gcc -shared -fPIC -O0 -I$JAVA/include -I$JAVA/include/linux java/jni/jnidemo.c
@@ -366,7 +366,7 @@ assert(jniVersionConsts.JNI_VERSION_1_1 && jniVersionConsts.JNI_VERSION_1_2 && j
  * with UnsatisfiedLinkError, and exitCode would not be 0.
  */
 assert(/JNI_OnLoad/.test((G.get('NMD') || '')), 'JNI_OnLoad is not exported, the .so is not the one we think it is', G.get('NMD'));
-assert(/return JNI_VERSION_1_8;/.test(readFileSync(join(ROOT, 'jvm-animation', 'java', 'jni', 'jnidemo.c'), 'utf8')),
+assert(/return JNI_VERSION_1_8;/.test(readFileSync(join(ROOT, 'java', 'jni', 'jnidemo.c'), 'utf8')),
   'jnidemo.c no longer returns JNI_VERSION_1_8 — re-read the source before quoting the constant', '');
 
 const jniTable = {

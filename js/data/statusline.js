@@ -119,7 +119,7 @@
       of: function (s) { return s.tag === 'verified' ? '实测' : s.tag === 'demo' ? '⚠ 演示时序' : '⚠ 推演值'; },
       tip: function (s) { return s.cite || ''; } },
     { name: '视角', cls: 'view',
-      of: function (s) { return '● 本帧内存 = 第 ' + s.no + ' 步执行之前'; },
+      of: function (s) { return s.mode ? '● 第 ' + s.no + ' 步 · ' + s.mode : '● 本帧内存 = 第 ' + s.no + ' 步执行之前'; },
       tip: function () { return '选型 9：高亮的是即将执行的指令，各面板显示它执行之前的布局'; } }
   ];
 

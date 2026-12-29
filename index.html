@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JVM 运行动画 · HotSpot JDK 17 从 java 命令到 Hello, world</title>
 <link rel="stylesheet" href="css/theme.css">
 <link rel="stylesheet" href="css/layout.css">
@@ -18,6 +19,12 @@
   <a href="../" title="返回 Tao 的笔记主页">← 返回笔记主页</a>
   <span>JVM 运行动画 · HotSpot JDK 17</span>
 </nav>
+<aside id="small-screen">
+  <h1>JVM 运行动画</h1>
+  <p>请在桌面浏览器放大窗口或降低页面缩放，以便同时对照指令和运行状态。</p>
+  <label>当前步骤链接<input readonly id="step-link"></label>
+  <button type="button" class="btn" id="copy-link">复制链接</button>
+</aside>
 <div id="app">
   <div id="topbar">
     <div id="controls"></div>
@@ -26,7 +33,10 @@
   <div id="main">
     <div id="left">
       <div id="scene-tabs" class="tabbar scenebar"></div>
-      <div id="phase-tabs" class="tabbar"></div>
+      <div id="phase-row">
+        <div id="phase-tabs" class="tabbar"></div>
+        <div id="columns"></div>
+      </div>
       <div id="code" class="view"></div>
       <div id="note" class="detail"></div>
     </div>

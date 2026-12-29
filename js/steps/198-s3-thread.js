@@ -9,7 +9,7 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var H = JVM.HEAP;
   var A = JVM.heapAddr;
 
@@ -34,14 +34,14 @@
            { idx: 15, kind: 'Methodref', text: '#11.#16 // java/lang/Thread."<init>":(Ljava/lang/Runnable;Ljava/lang/String;)V', state: 'unresolved' },
            { idx: 18, kind: 'String', text: '#19 // w2', state: 'unresolved' },
            { idx: 32, kind: 'Fieldref', text: '#33.#34 // Multi.counter:I', state: 'unresolved', value: '0' },
-           { idx: 44, kind: 'Fieldref', text: '#33.#45 // Multi.LOCK:Ljava/lang/Object;', state: 'resolved', value: 'Object@0x80' }] });
+           { idx: 44, kind: 'Fieldref', text: '#33.#45 // Multi.LOCK:Ljava/lang/Object;', state: 'resolved', value: 'Object@0x100080' }] });
   // Multi$$Lambda$… 不在 sources.js 里（运行时生成，见 sources.js 的 notes 与下面几帧的 tag:'inferred'）。
   // 这里只写"名字规则 + 一个实现 Runnable 的 run()"，不伪造它的字节码。
   var LAMBDA = k('Multi$$Lambda$14/0x00007f2c3c004400', 'ACC_FINAL', [
     { name: '<init>', desc: '(Ljava/lang/Runnable;)V', flags: 'ACC_PRIVATE', codeLen: null },
     { name: 'run', desc: '()V', flags: 'ACC_PUBLIC', codeLen: null }],
     { cpCount: null, generated: true, superName: 'java/lang/Object', interfaces: ['java/lang/Runnable'] });
-  var LOCK = { addr: A(0x80), cls: 'java/lang/Object', size: 16, gen: 'old', layout: [
+  var LOCK = { addr: JVM.oldAddr(0x80), cls: 'java/lang/Object', size: 16, gen: 'old', layout: [
     { off: 0, sz: 8, name: 'markWord', val: '0x0000000000000001（unlocked：低 2 位 01；JDK 15 起 JEP 374 已删偏向锁）' },
     { off: 8, sz: 4, name: 'compressed klass', val: '0x00000d68（jol 实测 java.lang.Object 的 klass id）' },
     { off: 12, sz: 4, name: 'padding', val: '—' } ] };
@@ -96,7 +96,7 @@
       term: { lines: [''] },
       what: 'S3 起步：JVM 已就绪，Multi 已加载，静态字段 LOCK 指向的那个 Object 就在堆上。',
       cite: 'javap -c -p Multi.class 的 <clinit>（0: new #2 / 4: invokespecial #1 / 7: putstatic #44 Multi.LOCK）；本锚点把 S2 末帧之后的世界整张重新播种（跨场景锚点：V10 只豁免堆对象一格，threads / mappings 两通道照样逐条回查，所以这里端的是 facts.threads.atMain 的全 6 条 VM 级线程）',
-      why: 'S3 的锚点比 S1/S2 多一个 LOCK 对象：`static final Object LOCK = new Object()` 是 <clinit> 里建的，此刻就在堆上，两条 worker 线程后面要抢它。堆面板只有一套线性字节坐标（base 0xfc000000 + 偏移）：底图里 PrintStream@0x200、main 的 Thread@0x2c0、Class@0x1000 都是启动期落到 old 侧的格子，本轮 young 分配的 TLAB 起点则取 0x1100，之后每 new 一个对象就把它当前的 top 作为对象地址、再按实测尺寸往前碰。',
+      why: 'S3 的锚点比 S1/S2 多一个 LOCK 对象：`static final Object LOCK = new Object()` 是 <clinit> 里建的，此刻就在堆上，两条 worker 线程后面要抢它。堆面板只有一套线性字节坐标（base 0xfc000000 + 偏移）：底图里 PrintStream@0x100200、main 的 Thread@0x1002c0、Class@0x101000 都是启动期落到 old 侧的格子，本轮 young 分配的 TLAB 起点则取 0x1100，之后每 new 一个对象就把它当前的 top 作为对象地址、再按实测尺寸往前碰。',
       next: 'main 的第 0 条指令：invokedynamic #7 造 Runnable。'
     },
     // ── 199 ── bci 0：invokedynamic（即将执行，栈空）
@@ -239,7 +239,7 @@
       heap: { used: 2097664, tlab: { top: A(0x12f0) },
               upsert: [threadObj(A(0x1200), { name: '（还没赋名字）', target: 'null', tid: '还没发号', status: '0（还没进 <init>）' })] },
       what: '堆上第二个 Thread 对象 @0x1200 就位（240B），栈上一格未初始化引用；即将 dup 成两格。',
-      why: '此刻堆上 java/lang/Thread 有三个对象：main 自己那个（0x2c0，启动期建的、`eetop` 已回填，在底图的 old 侧）、w1（0x1110）、w2（0x1200）—— 后两个才是 main 在 TLAB 上碰出来的 young 对象，地址与帧里的 `tlab.top` 严丝合缝（0x1100 给 lambda、0x1110 给 w1、0x1200 给 w2，每次碰撞 +240B）。w1/w2 的 `eetop` 此刻都还是 0，要到帧 227/234 之后才回填。三样都是 240B，区别只在字段值 —— 对象尺寸与线程数量无关，只与 java.lang.Thread 的字段表有关：class 文件 fields_count 实测 29（含 static），jol 量到 Instance size 240B = 22 个实例字段 + 132B 的 @Contended 空隙；两个数是两套口径，别当成矛盾。',
+      why: '此刻堆上 java/lang/Thread 有三个对象：main 自己那个（0x1002c0，启动期建的、`eetop` 已回填，在底图的 old 侧）、w1（0x1110）、w2（0x1200）—— 后两个才是 main 在 TLAB 上碰出来的 young 对象，地址与帧里的 `tlab.top` 严丝合缝（0x1100 给 lambda、0x1110 给 w1、0x1200 给 w2，每次碰撞 +240B）。w1/w2 的 `eetop` 此刻都还是 0，要到帧 227/234 之后才回填。三样都是 240B，区别只在字段值 —— 对象尺寸与线程数量无关，只与 java.lang.Thread 的字段表有关：class 文件 fields_count 实测 29（含 static），jol 量到 Instance size 240B = 22 个实例字段 + 132B 的 @Contended 空隙；两个数是两套口径，别当成矛盾。',
       next: 'aload_1 / ldc #18 把参数补齐，再走一次构造器。',
       cite: 'javap -v -p java.lang.Thread 实测 fields_count=29（sources.js 的 classFile）；facts.objSizes["java/lang/Thread"]=240；JVMS §2.11.2 dup'
     },

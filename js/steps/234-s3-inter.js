@@ -12,7 +12,7 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var F = JVM.FACTS || {};
   var W = (F.threads && F.threads.multiWorkersFromThrLog) || [];
   var H = JVM.HEAP;
@@ -23,7 +23,7 @@
 
   // ── 堆上的三个关键对象：LOCK（markWord 会随锁状态变）、共享的 Runnable、两个 Thread 对象 ──
   function lockObj(mark) {
-    return { addr: A(0x80), cls: 'java/lang/Object', size: 16, gen: 'old', layout: [
+    return { addr: JVM.oldAddr(0x80), cls: 'java/lang/Object', size: 16, gen: 'old', layout: [
       { off: 0, sz: 8, name: 'markWord', val: mark },
       { off: 8, sz: 4, name: 'compressed klass', val: '0x00000d68（jol 实测 java.lang.Object 的 klass id）' },
       { off: 12, sz: 4, name: 'padding', val: '—' } ] };
@@ -62,7 +62,7 @@
     { name: 'Multi', cpCount: 80, classBytes: 1429, flags: 'ACC_PUBLIC ACC_SUPER', methods: [
       { name: 'main', desc: '([Ljava/lang/String;)V', flags: 'ACC_PUBLIC ACC_STATIC', codeLen: 54, maxStack: 4, maxLocals: 4 },
       { name: 'lambda$main$0', desc: '()V', flags: 'ACC_PRIVATE ACC_STATIC ACC_SYNTHETIC', codeLen: 38, maxStack: 2, maxLocals: 3 }],
-      cp: [{ idx: 44, kind: 'Fieldref', text: '#33.#45 // Multi.LOCK:Ljava/lang/Object;', state: 'resolved', value: 'Object@0x80' },
+      cp: [{ idx: 44, kind: 'Fieldref', text: '#33.#45 // Multi.LOCK:Ljava/lang/Object;', state: 'resolved', value: 'Object@0x100080' },
            { idx: 32, kind: 'Fieldref', text: '#33.#34 // Multi.counter:I', state: 'resolved', value: '0' }] },
     { name: 'Multi$$Lambda$14/0x00007f2c3c004400', flags: 'ACC_FINAL', generated: true, superName: 'java/lang/Object',
       interfaces: ['java/lang/Runnable'], methods: [{ name: 'run', desc: '()V', flags: 'ACC_PUBLIC', codeLen: null }] }]);
@@ -71,7 +71,7 @@
   function lam(tid, bci, iv, operands, cpRef, monitored, state) {
     var locals = [];
     if (bci >= 2) locals.push({ slot: 0, name: 'i', sig: 'I', val: String(iv) });
-    if (bci >= 12) locals.push({ slot: 1, name: 'lockref', sig: 'Ljava/lang/Object;', val: 'Object@0x80（astore_1 存的副本）' });
+    if (bci >= 12) locals.push({ slot: 1, name: 'lockref', sig: 'Ljava/lang/Object;', val: 'Object@0x100080（astore_1 存的副本）' });
     return { tid: tid, name: tid, kind: 'java', state: state || 'RUNNABLE',
       stackBase: tid === 'w1' ? HI1 : HI2, stackKb: 1024,
       pc: { thread: tid, klass: 'Multi', method: 'lambda$main$0', bci: bci, kind: 'java' },
@@ -79,7 +79,7 @@
                  returnBci: null, cpRef: cpRef, monitored: !!monitored }], nativeFrames: [] };
   }
   function lamBlocked(tid, iv) {   // 停在 monitorenter 上、栈上留着那个引用
-    return lam(tid, 12, iv, [{ val: 'Object@0x80', sig: 'Ljava/lang/Object;' }], '#44', false, 'BLOCKED');
+    return lam(tid, 12, iv, [{ val: 'Object@0x100080', sig: 'Ljava/lang/Object;' }], '#44', false, 'BLOCKED');
   }
   function mainAt(bci, operands, cpRef) {
     return { tid: 'main', name: 'main', kind: 'java', state: 'RUNNABLE',
@@ -93,7 +93,7 @@
         operands: operands, cpRef: cpRef, monitored: false }], nativeFrames: [] };
   }
   function L(v) { return { val: String(v), sig: 'I' }; }
-  var LCK = { val: 'Object@0x80', sig: 'Ljava/lang/Object;' };
+  var LCK = { val: 'Object@0x100080', sig: 'Ljava/lang/Object;' };
   function BB(bci, expect) { return { kind: 'byte', cls: 'Multi', method: 'lambda$main$0', bci: bci, expect: expect }; }
   function th(list) { return { upsert: list }; }
   function cp32(v) { return { mt: { classes: [{ name: 'Multi', cp: [{ idx: 32, kind: 'Fieldref',
@@ -170,7 +170,7 @@
       pc: { thread: 'w1', klass: 'Multi', method: 'lambda$main$0', bci: 7, kind: 'java' },
       currentThread: 'w1', threads: th([lam('w1', 7, 0, [], null, false), lam('w2', 7, 0, [], null, false)]),
       what: '循环体开始：w1/w2 都站在 `getstatic #44 // Field LOCK:Ljava/lang/Object;` 前，栈空。',
-      why: 'synchronized 的监视器对象来自一个静态字段 —— 静态字段在堆上（JDK 8 起 InstanceKlass 的字段表旁边），两条线程 getstatic 拿到的是同一个地址 0x80。互斥的前提就是"抢到的是同一个东西"。',
+      why: 'synchronized 的监视器对象来自一个静态字段 —— 静态字段在堆上（JDK 8 起 InstanceKlass 的字段表旁边），两条线程 getstatic 拿到的是同一个地址 0x100080。互斥的前提就是"抢到的是同一个东西"。',
       next: 'dup / astore_1 / monitorenter：先复制一份引用留作退出时解锁用。',
       cite: 'sources.js Multi.java cp #44 Fieldref `#33.#45 // Multi.LOCK:Ljava/lang/Object;` + <clinit>（0: new #2 … 7: putstatic #44）；JVMS §6.5 getstatic、JLS §17.1（LOCK 当监视器用）；' + ORDER
     },
@@ -181,8 +181,8 @@
       pc: { thread: 'w1', klass: 'Multi', method: 'lambda$main$0', bci: 10, kind: 'java' },
       currentThread: 'w1',
       threads: th([lam('w1', 10, 0, [LCK], '#44', false), lam('w2', 10, 0, [LCK], '#44', false)]),
-      mt: { classes: [{ name: 'Multi', cp: [{ idx: 44, kind: 'Fieldref', text: '#33.#45 // Multi.LOCK:Ljava/lang/Object;', state: 'resolved', value: 'Object@0x80' }] }] },
-      what: 'getstatic 已把 Object@0x80 压上栈（两线程各自一格、同一个地址）；即将 dup 成两格。',
+      mt: { classes: [{ name: 'Multi', cp: [{ idx: 44, kind: 'Fieldref', text: '#33.#45 // Multi.LOCK:Ljava/lang/Object;', state: 'resolved', value: 'Object@0x100080' }] }] },
+      what: 'getstatic 已把 Object@0x100080 压上栈（两线程各自一格、同一个地址）；即将 dup 成两格。',
       why: '为什么要 dup + astore_1？因为 monitorenter 会把栈上那格引用弹掉，而 monitorexit 还需要它 —— javac 的固定套路，与"编译器把锁对象存进一个额外局部槽"是同一件事。这就是 max_locals 是 3 而不是 1 的原因。',
       next: 'bci 11 astore_1 把副本存进 slot1，剩下一格交给 monitorenter。',
       cite: 'sources.js Multi.java methods["lambda$main$0"]（7 getstatic / 10 dup / 11 astore_1 / 12 monitorenter，maxLocals=3）；JVMS §2.11.2 dup；§6.5 monitorenter 弹 objectref；' + ORDER,
@@ -197,7 +197,7 @@
       pc: { thread: 'w1', klass: 'Multi', method: 'lambda$main$0', bci: 11, kind: 'java' },
       currentThread: 'w1',
       threads: th([lam('w1', 11, 0, [LCK, LCK], '#44', false), lam('w2', 11, 0, [LCK, LCK], '#44', false)]),
-      what: 'dup 生效：同一个 Object@0x80 两格并排；即将 astore_1 收进 slot1（净减 1 格）。',
+      what: 'dup 生效：同一个 Object@0x100080 两格并排；即将 astore_1 收进 slot1（净减 1 格）。',
       why: 'slot1 不在 LocalVariableTable 里（javac 不给合成槽起名字，本帧写成 lockref 只是给面板看），但它确实在帧里占一格 —— 证据是同方法的 StackMapTable：`full_frame offset_delta=23 locals=[int, class java/lang/Object] stack=[class java/lang/Throwable]`，校验器就是靠它确认 slot1 是引用类型。两条线程此刻的栈形：i=0 / lockref 未定 / 栈上两格。',
       next: 'bci 12 monitorenter：真正的抢锁指令，各线程在这里分胜负。',
       cite: 'sources.js Multi.java methods["lambda$main$0"].maxLocals=3（locals 表只有 i@0）与 stackMap（"locals = [ int, class java/lang/Object ]"）；JVMS §2.11.2 astore_1、§4.10.1 结构校验；' + ORDER
@@ -210,7 +210,7 @@
       currentThread: 'w1',
       threads: th([lam('w1', 12, 0, [LCK], '#44', false), lam('w2', 12, 0, [LCK], '#44', false)]),
       heap: { used: 2097664, upsert: [lockObj(MARK_UNLOCKED)] },
-      what: '两条线程都在 bci 12 的 monitorenter 前，栈上各留一格 Object@0x80，LOCK 的 markWord 仍是 unlocked（01）。',
+      what: '两条线程都在 bci 12 的 monitorenter 前，栈上各留一格 Object@0x100080，LOCK 的 markWord 仍是 unlocked（01）。',
       why: '★ 同一时刻同一个方法的两条线程停在同一条指令上 —— 这是全阶段最想让看的一格。区别只在"谁先执行完这条 monitorenter"，而那由调度决定，不由字节码决定。monitorenter 弹掉栈上那格引用（栈深 1 → 0），并锁住它指向的对象。',
       next: '下一帧：w1 的 CAS 成功，markWord 的锁位从 01 变 00，指向 w1 栈上的 BasicLock。',
       cite: 'JVMS §6.5 monitorenter（"objectref 弹出，若该线程未持有则获取监视器"）；sources.js 的 12: monitorenter（size 1）；' + ORDER,
@@ -236,9 +236,9 @@
       pc: { thread: 'w2', klass: 'Multi', method: 'lambda$main$0', bci: 12, kind: 'java' },
       currentThread: 'w2',
       threads: th([lam('w2', 12, 0, [LCK], '#44', false, 'BLOCKED'), lam('w1', 13, 0, [], '#44', true)]),
-      heap: { used: 2097664, upsert: [lockObj(MARK_FAT_OWNER_W1), threadObj(A(0x1200), 'w2', '2（BLOCKED_ON_SUSPEND → Thread.State.BLOCKED）', 'Object@0x80（在 _EntryList 里）')] },
+      heap: { used: 2097664, upsert: [lockObj(MARK_FAT_OWNER_W1), threadObj(A(0x1200), 'w2', '2（BLOCKED_ON_SUSPEND → Thread.State.BLOCKED）', 'Object@0x100080（在 _EntryList 里）')] },
       what: 'w2 的 CAS 失败（markWord 已被 w1 改成薄锁）→ 锁膨胀成 ObjectMonitor：_owner 仍是 w1（膨胀不改持有者），w2 挂进 _EntryList，Java 侧 threadStatus/Thread.State 变 BLOCKED。',
-      why: '膨胀 = 从"只在栈上动 8 字节"升级为"堆外配一个 ObjectMonitor 结构 + 内核 park"。w2 的 VM 栈此刻定格：栈上那一格 Object@0x80 还留着（它的 monitorenter 还没走完），PC 停在 bci 12，i 仍是 0 —— 一个 BLOCKED 线程的私有状态全部冻结在原地，这就是"线程私有"的反面证据。状态字那一格按本项目口径写 2：HotSpot 的 java_lang_Thread 状态位是 0=NEW、1=RUNNABLE、2=BLOCKED_ON_SUSPEND、4=BLOCKED_ON_WAIT、8=WAITING、16=TIMED_WAITING、32=TERMINATED，**等监视器（monitorenter 抢不到）是 2**，4 留给 Object.wait()（那是帧 272 的 main）。NMT 里这类结构记在 Object Monitors 分类下（facts.nmt.ObjectMonitors 实测 reserved=1KB / committed=1KB），不在 Thread 账里，所以 Tab1 的 Thread 条这一帧不该动。',
+      why: '膨胀 = 从"只在栈上动 8 字节"升级为"堆外配一个 ObjectMonitor 结构 + 内核 park"。w2 的 VM 栈此刻定格：栈上那一格 Object@0x100080 还留着（它的 monitorenter 还没走完），PC 停在 bci 12，i 仍是 0 —— 一个 BLOCKED 线程的私有状态全部冻结在原地，这就是"线程私有"的反面证据。状态字那一格按本项目口径写 2：HotSpot 的 java_lang_Thread 状态位是 0=NEW、1=RUNNABLE、2=BLOCKED_ON_SUSPEND、4=BLOCKED_ON_WAIT、8=WAITING、16=TIMED_WAITING、32=TERMINATED，**等监视器（monitorenter 抢不到）是 2**，4 留给 Object.wait()（那是帧 272 的 main）。NMT 里这类结构记在 Object Monitors 分类下（facts.nmt.ObjectMonitors 实测 reserved=1KB / committed=1KB），不在 Thread 账里，所以 Tab1 的 Thread 条这一帧不该动。',
       next: 'w1 独占临界区：getstatic counter / iconst_1 / iadd / putstatic 四条，看两列栈并排跑。',
       cite: 'hotspot/share/runtime/objectMonitor.cpp 的 enter/inflate（_EntryList、_cxq）；facts.nmt.ObjectMonitors{reservedKb:1,committedKb:1}；threadStatus 的位值是本项目自己的口径（facts 里没有 BLOCKED_ON_* 的实测样本，故不写 evidence）；JLS §17.4.4（解锁 synchronizes-with 后续加锁）；' + ORDER
     },
@@ -315,7 +315,7 @@
       currentThread: 'w1',
       threads: th([lam('w1', 22, 0, [LCK], '#44', true), lamBlocked('w2', 0)]),
       mt: cp32(1).mt,
-      what: '栈上又一格 Object@0x80，即将 monitorexit（弹 1 格）。w2 还在 _EntryList 里等。',
+      what: '栈上又一格 Object@0x100080，即将 monitorexit（弹 1 格）。w2 还在 _EntryList 里等。',
       why: 'javac 给 synchronized 块生成的是一段带异常表的结构：sources.js 的 exceptionTable 实测两条 —— {from 13 to 23, target 26, type any} 与 {from 26 to 29, target 26, type any}。也就是从"取 counter"到"解锁"之间的任何异常（连 finally 自己抛的也算）都会跳去 bci 26：astore_2 / aload_1 / monitorexit / aload_2 / athrow —— 锁一定被释放，这就是 try/finally 在字节码层的形状。本动画走正常路径，那五条不执行（V3 的线性推演在 bci 4 之后也主动承认失效，不去猜分支）。',
       next: '下一帧解锁：薄锁那套"按 displaced header 写回 01"在这里走不通（已膨胀），改由 ObjectMonitor 交接给 w2。',
       cite: 'sources.js Multi.java methods["lambda$main$0"].exceptionTable = [{start:13,end:23,handler:26,catchType:null},{start:26,end:29,handler:26,catchType:null}]（catchType=null 就是 javap 的 any/finally）+ jumpTargets {"13":[26]}；JVMS §2.11.10 同步、§6.5 monitorexit；' + ORDER,
@@ -348,7 +348,7 @@
       currentThread: 'w2',
       threads: th([lamBlocked('w2', 0), lam('w1', 23, 0, [], null, false)]),
       heap: { used: 2097664, upsert: [lockObj(MARK_FAT_FREE)] },
-      what: '★ 交接位：w1 已经释放（_owner=0、锁还胖着），w2 被 unpark 之后重新站在**同一条** bci 12 的 monitorenter 前 —— 栈上那格 Object@0x80 从头到尾没弹过。本帧即将执行它，所以 _owner=w2 还不能画（那是下一帧的效果）。',
+      what: '★ 交接位：w1 已经释放（_owner=0、锁还胖着），w2 被 unpark 之后重新站在**同一条** bci 12 的 monitorenter 前 —— 栈上那格 Object@0x100080 从头到尾没弹过。本帧即将执行它，所以 _owner=w2 还不能画（那是下一帧的效果）。',
       why: '同一个 bci 12、同一份字节码，两次执行结果不同 —— 差别不在程序里，在调度与锁状态里。这也是"为什么必须标 demo"：真实机器上 w2 什么时候被唤醒、唤醒后是否立刻抢到锁，都不由帧表说了算。规则 F1 在这一帧最较真：src 写的是"即将执行 monitorenter"，快照就只能停在"上一拍（w1 的 exit）已完成、本拍效果还没发生"的那一格，胖锁 _owner=0 + w2 仍记 BLOCKED 两样合起来才是这一拍的真相。',
       next: '下一帧 w2 拿到锁：markWord 的 _owner 翻成 w2，threadStatus 才回 1（RUNNABLE）。',
       cite: 'JLS §17.1（监视器的获取与释放）；objectMonitor.cpp 的 try_with_owner / _EntryList 出队；' + ORDER
@@ -427,7 +427,7 @@
       currentThread: 'w2',
       threads: th([lam('w2', 22, 0, [LCK], '#44', true), lam('w1', 23, 0, [], null, false)]),
       mt: cp32(2).mt,
-      what: 'w2 的栈上又一格 Object@0x80，即将 monitorexit；w1 还停在 23，它将在下一帧继续回边。',
+      what: 'w2 的栈上又一格 Object@0x100080，即将 monitorexit；w1 还停在 23，它将在下一帧继续回边。',
       why: '两栏的对照：w1 的 pc=23（块外，monitored=false）、w2 的 pc=22（块内最后一格，monitored=true）。同一条字节码序列，两条线程各有一台独立的解释器状态机。',
       next: 'goto 31 → 交接回 w1 的 iinc。',
       cite: 'JVMS §6.5 monitorexit；' + ORDER
@@ -518,8 +518,8 @@
       currentThread: 'w2',
       threads: th([lam('w2', 4, 2, [L(2), L(3)], null, false), lam('w1', 4, 2, [L(2), L(3)], null, false), mainAt(36, [], '#23')]),
       mt: cp32(4).mt,
-      what: '★ 对照组（纯推演）：如果把 bci 12/22 那两条 monitorenter/monitorexit 抹掉，两条线程可以在同一个旧值上各做一次 iadd —— 比如两边都读到 4、都算出 5、都写 5，剩下六次 ++ 里有两次凭空蒸发。',
-      why: '这是全项目唯一一处"明知非真但为了讲清概念而画"的东西，也是本阶段整段标 demo 的原因：带锁的实际结果是 6（与 java Multi 的实测输出一致，见 s3-join 末帧），无锁的丢更新只是把 §2.11.2 的读改写三步摊开就能看出的可能性，不是这次跑出来的值。本帧两栏仍停在带锁的正常世界里（i=2、counter=4），对照只写在文字里，绝不改栈。',
+      what: '无锁对照。两次自增如果都读到 4、都写入 5，结果比串行执行的 6 少 1，丢失一次更新。',
+      why: '读、加一、写回是多条指令。锁让两个线程依次完成整个临界区，避免在同一个旧值上计算。',
       next: '阶段 s3-join：main 站在 bci 36/37 调 t1.join()，两条 worker 收尾退场。',
       cite: 'JLS §17.4 内存模型与不允许的乱序；本帧效果为推演，非实测（实测值 6 见 sources.js + `java -Xms64m -Xmx64m Multi`）；' + ORDER,
       evidence: { cmd: 'java -Xms64m -Xmx64m Multi', out: ['6'] }

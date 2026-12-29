@@ -70,20 +70,21 @@
       currentThread: 'launcher', threads: { upsert: [
         { tid: 'launcher', name: 'java (create_vm)', kind: 'native', state: 'RUNNABLE', stackBase: 0x7239BB400000, stackKb: 1024,
           pc: { thread: 'launcher', klass: null, method: 'init_globals', bci: null, kind: 'native', sym: 'init_globals@libjvm.so' },
-          frames: [], nativeFrames: [ { sym: 'create_vm', lib: 'libjvm.so', off: 0x006a10a0 }, { sym: 'call_static_main', lib: 'libjli.so', off: 0x004000 } ] }
+          frames: [], nativeFrames: [ { sym: 'create_vm', lib: 'libjvm.so', off: 0x006a10a0 }, { sym: 'JavaMain', lib: 'libjli.so', off: 0x004000 } ] }
       ] },
       heap: { base: H.base, size: 0, regionSize: 0, gen: null, tlab: { top: 0, end: 0 }, used: 0, upsert: [] },
       mt: { loadedCount: 0, metaspaceUsedKb: 0, classSpaceUsedKb: 0, classes: [] },
       maps: { base: JVM.MAPS_BASE, upsert: JVM.LAUNCH_SEGS },
       phys: { upsert: [ R.bars[0], R.bars[1], bar('Total', 0, 0, 'NMT 从现在开始记账，下面每一类加一格') ] },
       term: { lines: [''] },
-      what: 'init_globals() 开跑：libjvm 已装入，HotSpot 的全局单例还没一个建起来。堆 base 有值、size 仍是 0。',
-      why: 'init_globals 的顺序就是 HotSpot 的依赖顺序：先 flag 与资源，再 Universe（堆），再安全点与编译线程。动画按这个顺序走，所以 Tab1 与 Tab2 是同时长出来的。',
-      next: 'Universe::initialize_heap 用 mmap 预留 64MB，Tab2 即将多出斜纹的预留段。',
-      cite: 'hotspot/src/share/vm/runtime/init.cpp 的 init_globals 调用表；-XX:+PrintFlagsFinal（facts.flags）；本锚点把 launch 末尾的 32 行映射整张端上来（V10）',
-      evidence: { cmd: 'java -XX:+PrintFlagsFinal -version', out: ['    uintx HeapBaseMinAddress  = 2147483648', '     size_t MaxHeapSize      = 67108864'] }
+      what: '进入 init_globals 前，主执行线程已有 C++ JavaThread。接下来先初始化 CodeCache，再由 universe_init 初始化堆。',
+      why: '主 JavaThread 已经在 HotSpot 内部创建。Java 层的 Thread 对象稍后关联。本阶段按子系统拆解分配，回看时以原始 seq 序号对照采样顺序。',
+      next: '先回看进程启动早期的本地内存与 CPU 探测。',
+      cite: 'OpenJDK 17 · thread.cpp Threads::create_vm、init.cpp init_globals',
+      evidence: null
     },
     {
+      mode: '回看',
       scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'maps',
       src: { kind: 'cpp', cls: 'os.cpp', note: 'os::init → 第一次大 malloc' },
       pc: { thread: 'launcher', klass: null, method: 'os::init', bci: null, kind: 'native', sym: 'os::malloc@libjvm.so' },
@@ -95,12 +96,13 @@
       phys: { upsert: [ bar('RSS', 11800, 11800, '进入 HotSpot 自己的分配之后的常驻页：按已映射段推演') ] }
     },
     {
+      mode: '回看',
       scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'os', focus: 'maps',
       src: { kind: 'cpp', cls: 'os_linux.cpp', note: 'os::Linux::initialize_system_info' },
       pc: { thread: 'launcher', klass: null, method: 'os::Linux::initialize_system_info', bci: null, kind: 'native', sym: 'initialize_system_info@libjvm.so' },
       what: '读 `/sys/devices/system/cpu/possible`、`/proc/stat`、cgroup 的 cpu.max/memory.max、`/proc/meminfo` 与 transparent hugepage 开关：16 核、MemTotal 32865936KB 就是从这里进 HotSpot 的。',
       why: '"几个 GC 线程""几个编译器线程"不是写死的，是按核数推的：实测 flags 给出 ParallelGCThreads=13、ConcGCThreads=3、CICompilerCount=12（origin 全标 ergonomic）。这些数字后面决定 remset 的队列条数。',
-      next: '一切就绪，Universe::initialize_heap 即将为 Java 堆占下 0xfc000000 这 64MB。',
+      next: '回到初始化顺序。codeCache_init 已先预留代码缓存，接着 universe_init 建堆。',
       cite: 'facts.syscallSeq.startup seq 59–60、73–82；facts.mem.{memTotalKb,cores}；facts.flags.{ParallelGCThreads=13,ConcGCThreads=3,CICompilerCount=12} 与 flags.origin',
       evidence: { cmd: 'strace -e trace=openat java … Hello', out: [
         '59 openat(AT_FDCWD, "/sys/devices/system/cpu/possible", O_RDONLY|O_CLOEXEC) = 3',
@@ -108,6 +110,8 @@
         '78 openat(AT_FDCWD, "/proc/meminfo", O_RDONLY|O_CLOEXEC) = 4' ] }
     },
     {
+      phys: { upsert: [nb('Code', 'codeCache_init 早于 universe_init，详见第 26、27 步')] },
+      maps: { upsert: [SPACE_SEGS[1], SPACE_SEGS[0]] },
       scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'maps', mapsWindow: 'focus',
       src: { kind: 'cpp', cls: 'universe.cpp', note: 'Universe::initialize_heap → os::reserve_memory' },
       pc: { thread: 'launcher', klass: null, method: 'Universe::initialize_heap', bci: null, kind: 'native', sym: 'reserve_memory@libjvm.so' },
@@ -119,7 +123,7 @@
         '[0.003s] Heap address: 0x00000000fc000000, size: 64 MB, Compressed Oops mode: 32-bit' ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'phys',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'phys',
       src: { kind: 'cpp', cls: 'virtualSpace.cpp', note: 'os::commit_memory（-Xms=-Xmx 一次给足）' },
       pc: { thread: 'launcher', klass: null, method: 'os::commit_memory', bci: null, kind: 'native', sym: 'commit_memory@libjvm.so' },
       what: '预留完成：Tab1 的 Heap 行描边框立刻推到 65536KB，而 committed 还是 0 —— 三级台阶（物理 RAM / 进程 reserved / committed）就是这一帧立起来的。',
@@ -130,7 +134,7 @@
       phys: { upsert: [ bar('Heap', 65536, 0, '预留 64MB、committed 还是 0（-Xms64m 尚未 commit）') ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'maps', mapsWindow: 'all',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'maps', mapsWindow: 'all',
       src: { kind: 'cpp', cls: 'g1CollectedHeap.cpp', note: 'G1 提交 64 个 region' },
       pc: { thread: 'launcher', klass: null, method: 'G1CollectedHeap::initialize', bci: null, kind: 'native', sym: 'initialize@libjvm.so' },
       arc: { from: 'libjvm.so', to: 'heap (anon)', label: 'mmap(0xfc000000, 64MB)' },
@@ -158,12 +162,13 @@
       pc: { thread: 'launcher', klass: null, method: 'G1RemSet::initialize', bci: null, kind: 'native', sym: 'G1RemSet::initialize@libjvm.so' },
       what: 'strace 里 1MB 的匿名可写预留出现两批、每批正好 13 次（seq 134–148 与 177–205），13 = 实测 `ParallelGCThreads`；另有一次 33554432B 的块在 seq 175–176 预留后全量提交。',
       why: 'NMT 的 GC 分类是 reserved=committed=62292KB（凡预留的都提交了，因为这些都是常驻结构），这 26×1MB + 32MB + 3×128KB 就是它的主体。归属（每线程脏卡队列 / region 表 / 标记位图）在 strace 里不带符号，所以按"次数=ParallelGCThreads、总量=NMT GC"两把尺子推，标 inferred。',
-      next: '堆这边齐了；接下来是 CodeCache 的 240MB 预留。',
+      next: '回看先于堆初始化发生的 CodeCache 预留。',
       cite: 'facts.syscallSeq.startup（1MB MAP_ANONYMOUS 的 mmap 共 26 次，两批各 13；seq 175–176 为 33554432B 全提交）；facts.flags.ParallelGCThreads=13；facts.nmt.GC（62292/62292）',
       phys: { upsert: [ nb('GC', '卡表 + remset + region 表：NMT 实测 62292/62292') ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'maps', mapsWindow: 'focus',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'maps', mapsWindow: 'focus',
       src: { kind: 'cpp', cls: 'codeCache.cpp', note: 'CodeCache::initialize → 240MB 预留' },
       pc: { thread: 'launcher', klass: null, method: 'CodeCache::initialize', bci: null, kind: 'native', sym: 'CodeCache::initialize@libjvm.so' },
       arc: { from: 'libjvm.so', to: 'code (anon)', label: 'mmap(240MB, PROT_NONE)' },
@@ -174,18 +179,20 @@
       maps: { upsert: [ SPACE_SEGS[1] ], highlight: 'code (anon)' }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'maps',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'maps',
       src: { kind: 'cpp', cls: 'codeCache.cpp', note: '三段 CodeHeap 各 commit 2555904B' },
       pc: { thread: 'launcher', klass: null, method: 'CodeCache::initialize', bci: null, kind: 'native', sym: 'CodeHeap::reserve@libjvm.so' },
       what: 'seq 117/120/123 三次 `mmap(..., 2555904, PROT_READ|PROT_WRITE|PROT_EXEC, MAP_FIXED)` —— 三段各提交 2496KB，权限是 rwxp（可执行且可写，因为要往里生成机器码）。',
       why: '实测 `code (anon)` 在 maps 里是 rwxp 三条各 2496KB、---p 三条，Tab2 按 name+perm 归并成两行；`MemoryPoolMXBean` 也报三个 CodeHeap 的 committed 都是 2555904B（facts.pools），两边完全对得上。',
-      next: 'Metaspace：64MB 的 PROT_NONE 预留。',
+      next: '切换到元空间专题，按采样序号对照预留与提交。',
       cite: 'facts.syscallSeq.startup seq 117/120/123；facts.pools（三个 CodeHeap committedB=2555904）；facts.proc.labelled（Code 6 条）；facts.nmt.Code',
       maps: { upsert: [ SPACE_SEGS[0] ] },
       phys: { upsert: [ nb('Code', 'CodeCache 三段 rwxp：NMT 实测 247764/7628') ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'maps',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'maps',
       src: { kind: 'cpp', cls: 'metaspace.cpp', note: 'Metaspace::initialize → 64MB 预留' },
       pc: { thread: 'launcher', klass: null, method: 'Metaspace::initialize_metaspace', bci: null, kind: 'native', sym: 'Metaspace::initialize_metaspace@libjvm.so' },
       what: 'seq 405 一次 `mmap(NULL, 67108864, PROT_NONE, …NORESERVE)`：Metaspace 的虚拟空间预留 64MB，Tab2 里对应 `metaspace (anon)` 的 ---p 行。',
@@ -195,7 +202,8 @@
       maps: { upsert: [ SPACE_SEGS[3] ], highlight: 'metaspace (anon)' }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'maps',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'maps',
       src: { kind: 'cpp', cls: 'metaspace.cpp', note: 'Metaspace 提交第一批 chunk' },
       pc: { thread: 'launcher', klass: null, method: 'Metachunk::allocate', bci: null, kind: 'native', sym: 'Metaspace::allocate_chunk@libjvm.so' },
       what: 'seq 407 把预留头部的 65536B 就地提交（MAP_FIXED RW），后面按 `MetaspaceSize=22020096` 的门槛逐步扩；实测 maps 里 `metaspace (anon)` 的 rw-p 两条合计 960KB。',
@@ -206,7 +214,8 @@
       phys: { upsert: [ bar('Metaspace', 65550, 910, 'NMT Metaspace：预留 64MB、只提交 910KB') ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'phys',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'phys',
       src: { kind: 'cpp', cls: 'metaspace.cpp', note: 'CompressedClassSpace 预留 1GB' },
       pc: { thread: 'launcher', klass: null, method: 'Metaspace::initialize_class_space', bci: null, kind: 'native', sym: 'initialize_class_space@libjvm.so' },
       arc: { from: 'libjvm.so', to: 'class (anon)', label: 'mmap(1GB, PROT_NONE)' },
@@ -217,7 +226,8 @@
       maps: { upsert: [ SPACE_SEGS[5] ], highlight: 'class (anon)' }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'phys',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'phys',
       src: { kind: 'cpp', cls: 'metaspace.cpp', note: 'Class Space commit 128KB' },
       pc: { thread: 'launcher', klass: null, method: 'Metaspace::commit_class_space', bci: null, kind: 'native', sym: 'commit_class_space@libjvm.so' },
       what: 'seq 404 只提交 65536B 起步，实测 NMT 的 Class 分类是 `reserved=1048696KB / committed=248KB`：Tab1 这一行描边框铺满整条、实心条几乎看不见。',
@@ -228,18 +238,20 @@
       phys: { upsert: [ nb('Class', '预留 1GB（1048696KB）、只提交 248KB —— NMT 实测') ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'maps',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'maps',
       src: { kind: 'cpp', cls: 'arguments.cpp', note: 'UseSharedSpaces：加载 CDS 档案' },
       pc: { thread: 'launcher', klass: null, method: 'MapArchive::initialize', bci: null, kind: 'native', sym: 'MapArchive::initialize@libjvm.so' },
-      what: 'seq 367 openat `lib/server/classes.jsa`，seq 369–370 两次 MAP_FIXED 映进 Class Space：4542464B + 7819264B = 12361728B = 12072KB，与 maps 里那条 `classes.jsa` rw-p 12072KB 一模一样；seq 373/374 又把 491520B 与 479232B 打进 0xfff00000 / 0xffe00000 —— 那是堆区间内部。',
-      why: 'CDS 让 java.base 的类元数据"以文件映射"的形式直接进 Class Space，省掉解析与提交（NMT 单列 `Shared class space 16384/12072`）；而它打进堆底的那两个洞让 Tab2 的"堆"不再是整块 64MB：实测堆区是 63488 + 468 + 556 + 480 + 544 = 65536KB，`nmt.Heap` 仍报 65536/65536，因为 NMT 按区间记、内核按权限切行 —— 两张表口径不同，谁都没错。',
+      what: '回看 CDS 映射。启动器打开 classes.jsa，HotSpot 按区域映射共享元数据和归档堆对象。',
+      why: '采样 seq 367 起可见共享归档映射。归档里的堆对象会让 /proc/maps 按权限和文件来源拆行，采样区间合计仍为 64 MiB。NMT 单列共享类空间，按保留和提交量统计。',
       next: '符号表与字符串表：三块 260KB/373KB/528KB 的匿名分配。classes.jsa 的三条映射（两个堆底补丁 + 12072KB 主段，Tab2 归并成一行）是这一步的效果，按规则 F1 落在下一帧。',
       cite: 'facts.syscallSeq.startup seq 367、369–371、373–374；facts.proc.maps（classes.jsa rw-p 三条 468/480/12072KB；classes.jsa 两条落在堆区间内）；facts.nmt.SharedClassSpace（16384/12072）；facts.proc.heapRows（63488+468+556+480+544=65536KB）',
       maps: { highlight: 'classes.jsa' },
       phys: { upsert: [ nb('SharedClassSpace', 'CDS 档案：NMT Shared class space 16384/12072') ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'phys',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'phys',
       src: { kind: 'cpp', cls: 'symbolTable.cpp', note: 'SymbolTable / StringTable / 各种表' },
       pc: { thread: 'launcher', klass: null, method: 'symboltable_init', bci: null, kind: 'native', sym: 'SymbolTable::the_table@libjvm.so' },
       what: 'seq 381–383 连着三块匿名可写分配（266240 / 372736 / 528384B）：符号表、字符串表与方法_profiles 相关的表在此建好。`StringTableSize=65536` 是实测 flag。Tab2 这一帧才长出 `classes.jsa` 那一行（rw-p 12072KB）—— 它是上一步 CDS 装载（seq 367–374）的效果，按规则 F1 不画在步 32。',
@@ -251,7 +263,8 @@
                         nb('StringDeduplication', '字符串表本体：1/1KB') ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'maps',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'maps',
       src: { kind: 'os', cls: null, note: 'dlopen("libjimage.so")' },
       pc: { thread: 'launcher', klass: null, method: 'jimage::open', bci: null, kind: 'native', sym: 'init_jimage_library@libjvm.so' },
       arc: { from: 'libjvm.so', to: 'libjimage.so', label: 'dlopen()' },
@@ -262,7 +275,8 @@
       maps: { upsert: JIMAGE_SEGS, highlight: 'libjimage.so' }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'jvm',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'os', cls: null, note: 'clone3 → GC Thread#0（nid 0x16489）' },
       pc: { thread: 'launcher', klass: null, method: 'create_vm_threads', bci: null, kind: 'native', sym: 'os::create_thread@libjvm.so' },
       what: '开始建 VM 级线程。实测 `ps -T` 的 SPID 升序给出的创建顺序是：GC Thread#0(91273) → G1 Main Marker → G1 Conc#0 → G1 Refine#0 → G1 Service → VM Thread；strace seq 163–165 正是第一条（mmap 1052672 + mprotect + clone3）。',
@@ -274,7 +288,8 @@
       phys: { upsert: [ bar('Thread', 2048, 1984, '两条线程栈的账；实测终值见下一帧') ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'jvm',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'os', cls: null, note: 'clone3 → G1 Main Marker（nid 0x1648a）' },
       pc: { thread: 'launcher', klass: null, method: 'create_vm_threads', bci: null, kind: 'native', sym: 'G1MainMarkerThread::start@libjvm.so' },
       what: 'G1 Main Marker 起来（实测 nid 0x1648a、栈区间 0x7239ba020000–0x7239ba120000、1024KB）：并发标记的发起者。',
@@ -284,7 +299,8 @@
       threads: { upsert: [ T_MARKER ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'jvm',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'os', cls: null, note: 'clone3 → G1 Conc#0（nid 0x1648b）' },
       pc: { thread: 'launcher', klass: null, method: 'create_vm_threads', bci: null, kind: 'native', sym: 'G1ConcurrentMarkThread::start@libjvm.so' },
       what: 'G1 Conc#0：并发标记线程（`ConcGCThreads=3` 是上限，此刻只有 #0 一条）。strace seq 168–170 是它的 mmap+mprotect+clone3 三连。',
@@ -294,7 +310,8 @@
       threads: { upsert: [ T_CONC ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'jvm',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'os', cls: null, note: 'clone3 → G1 Refine#0（nid 0x1648c）' },
       pc: { thread: 'launcher', klass: null, method: 'create_vm_threads', bci: null, kind: 'native', sym: 'G1RefineThread::start@libjvm.so' },
       what: 'G1 Refine#0 与它要消费的队列正好对上前面那 13 条每线程脏卡队列：写屏障把脏卡塞进队列，refinement 线程慢慢处理成 remembered set。',
@@ -304,7 +321,8 @@
       threads: { upsert: [ T_REFINE ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'jvm',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'os', cls: null, note: 'clone3 → G1 Service（nid 0x1648d）' },
       pc: { thread: 'launcher', klass: null, method: 'create_vm_threads', bci: null, kind: 'native', sym: 'G1ServiceThread::start@libjvm.so' },
       what: 'G1 Service 起来（实测 nid 0x1648d）：G1 的周期性服务（缓冲区平衡、remark 触发）挂在这条线程上。',
@@ -314,7 +332,8 @@
       threads: { upsert: [ T_SVC ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'jvm',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'os', cls: null, note: 'clone3 → VM Thread（nid 0x1648e）' },
       pc: { thread: 'vm', klass: null, method: null, bci: null, kind: 'vm' },
       what: '最后一条 VM 级线程 VM Thread（实测 nid 0x1648e、栈 0x7239b8d62000–0x7239b8e62000）。它在 `os::create_thread + start` 之后立刻进入 `WatcherThread::sleep` 等 VMOperation。',
@@ -325,6 +344,7 @@
       currentThread: 'vm'
     },
     {
+      mode: '回看',
       scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'cpp', cls: 'thread.cpp', note: 'create_vm_threads：JavaThread 仍未创建' },
       pc: { thread: 'launcher', klass: null, method: 'create_vm', bci: null, kind: 'native', sym: 'Threads::create_vm_threads@libjvm.so' },
@@ -336,7 +356,8 @@
       phys: { upsert: [ nb('Thread', '实测终值 21558/970KB（thread #21）：本帧之后只增不减') ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'phys',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'phys',
       src: { kind: 'cpp', cls: 'init.cpp', note: 'init_globals 尾声：Safepoint / Monitor / Arena' },
       pc: { thread: 'launcher', klass: null, method: 'init_globals', bci: null, kind: 'native', sym: 'init_globals@libjvm.so' },
       what: '剩下的都是小账：Safepoint 8KB、Synchronization（ObjectMonitor 池）35KB、ObjectMonitors 1KB、Arena Chunk 2484KB、Internal 212KB、NMTItself 136KB、Serviceability 1KB。',
@@ -348,7 +369,8 @@
                         nb('NMTItself', 'NMT 自己的开销：136/136KB') ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'phys',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'phys',
       src: { kind: 'cpp', cls: 'compiler.cpp', note: '编译线程与 Compiler 分类' },
       pc: { thread: 'launcher', klass: null, method: 'init_globals', bci: null, kind: 'native', sym: 'CICompilerCount@libjvm.so' },
       what: 'Compiler 分类 171/171KB：编译线程（`CICompilerCount=12`，实测这台 16 核机器的 ergonomic 结果）的内存账。本动画一律按解释器口径讲，所以这些线程此后只"存在且空转"。',
@@ -359,6 +381,7 @@
                         nb('Module', 'jimage 索引：14/14KB') ] }
     },
     {
+      mode: '回看',
       scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'phys',
       src: { kind: 'cpp', cls: 'nativeMemoryTracking.cpp', note: 'NMT 总账：三级台阶对平' },
       pc: { thread: 'launcher', klass: null, method: 'NMT::report', bci: null, kind: 'native', sym: 'NativeCallStack@libjvm.so' },
@@ -371,12 +394,13 @@
                         bar('VSZ', 2992160, 2992160, 'smaps_rollup Vsz：进程地址空间总量') ] }
     },
     {
-      scene: 'startup', phase: 'meminit', tag: 'verified', layer: 'hotspot', focus: 'phys',
+      mode: '回看',
+      scene: 'startup', phase: 'meminit', tag: 'inferred', layer: 'hotspot', focus: 'phys',
       src: { kind: 'os', cls: null, note: 'init_globals 返回 → system_initialize（收尾帧）' },
       pc: { thread: 'launcher', klass: null, method: 'create_vm', bci: null, kind: 'native', sym: 'system_initialize@libjvm.so' },
       what: 'meminit 收图：Tab1 六分类齐（Heap 65536/65536、Class 1048696/248、Thread 21558/970、Code 247764/7628、GC 62292/62292、Compiler 171/171）；Tab2 从 launch 的 32 行长成 45 行（本阶段新增 13 行 name+perm）。',
       why: '本阶段要留下的结论是那个极端对比：`Class` 行预留 1GB、只提交 248KB，而堆是 64MB 全提交。同一栏里两种截然不同的 reserved/committed 比例，才撑得起"地址空间承诺 ≠ 物理内存占用"这一课（V11 的抽查项也钉在这里）。',
-      next: '阶段 bootstrap：SystemDictionary 从 jimage 里读第一个 class 的字节，Tab3 才开始有东西。',
+      next: '查看引导类的来源，以及 CDS 命中和普通解析两条路径。',
       cite: 'facts.nmt（六分类逐项）；facts.proc.labelled（Heap 3 / Class 4 / Code 6 / Metaspace 4 / Thread 33 条实测映射）；facts.heap.{size,regionSize}',
       currentThread: 'launcher',
       mt: { loadedCount: 0, metaspaceUsedKb: 0, classSpaceUsedKb: 0 },

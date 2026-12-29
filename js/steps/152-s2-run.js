@@ -1,5 +1,5 @@
 // 阶段 s2-run（38 帧 / 步 152–189）：main 逐条 —— anewarray/new 的 TLAB 指针碰撞、ldc2_w 的 double 占两格、
-// invokespecial <init>、aastore、invokestatic print、describe() 里的 invokevirtual tag、area() 走 vtable[11]、
+// invokespecial <init>、aastore、invokestatic print、describe() 里的 invokevirtual tag、area() 走 vtable[area]、
 // invokedynamic 拼接（只点一层）、println 上屏；第二轮换 Square。
 // 数据全部来自 js/data/sources.js 的 instrs / locals / cp；操作数栈按 JVMS §2.11 手推（V4 复算）。
 
@@ -9,7 +9,7 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var H = JVM.HEAP;
   var A = JVM.heapAddr;
 
@@ -33,7 +33,7 @@
     var pc = { thread: 'main', klass: t.klass, method: t.method, bci: t.bci, kind: 'java' };
     for (var k in (extraPc || {})) pc[k] = extraPc[k];
     if (t.target && !pc.target) pc.target = t.target;
-    if (t.vtableIndex !== undefined && pc.vtableIndex === undefined) pc.vtableIndex = t.vtableIndex;
+    if (t.vtableSlot !== undefined && pc.vtableSlot === undefined) pc.vtableSlot = t.vtableSlot;
     if (t.cpRef && !pc.cpRef) pc.cpRef = t.cpRef;
     return { upsert: [{ tid: 'main', state: 'RUNNABLE', pc: pc, frames: frames }] };
   }
@@ -84,10 +84,10 @@
         { off: 12, sz: 4, name: 'array length', val: String(n) },
         { off: 16, sz: bsz - 16, name: 'byte[' + n + ']', val: '"' + text + '"（正文 ' + n + 'B + 尾部填充 ' + (bsz - 16 - n) + 'B）' } ] }];
   }
-  var CIRCLE = shapeObj(0x2018, 'Shapes$Circle', '｜vtable 14 格，area 在 [11]', 'r', '0.0（未初始化）');
-  var SQUARE = shapeObj(0x2030, 'Shapes$Square', '｜vtable 14 格，area 在 [11]', 'side', '0.0（未初始化）');
-  var CIRCLE_R = shapeObj(0x2018, 'Shapes$Circle', '｜vtable 14 格，area 在 [11]', 'r', '2.0');
-  var SQUARE_S = shapeObj(0x2030, 'Shapes$Square', '｜vtable 14 格，area 在 [11]', 'side', '3.0');
+  var CIRCLE = shapeObj(0x2018, 'Shapes$Circle', '｜vtable 示例，area 在 [area]', 'r', '0.0（未初始化）');
+  var SQUARE = shapeObj(0x2030, 'Shapes$Square', '｜vtable 示例，area 在 [area]', 'side', '0.0（未初始化）');
+  var CIRCLE_R = shapeObj(0x2018, 'Shapes$Circle', '｜vtable 示例，area 在 [area]', 'r', '2.0');
+  var SQUARE_S = shapeObj(0x2030, 'Shapes$Square', '｜vtable 示例，area 在 [area]', 'side', '3.0');
 
   // ── 局部表 ─────────────────────────────────────────────────────────────
   var ARGS = L(0, 'args', '[Ljava/lang/String;', 'String[]@0x1040（长度 0）');
@@ -119,17 +119,8 @@
     return o;
   }
 
-  // ── 五张类表（锚点全量用；槽位号推演依据见 s2-layout 141–145 帧） ─────────
-  function vt(t11, t13) {
-    var a = [], i;
-    var OBJ = ['getClass()Ljava/lang/Class;', 'hashCode()I', 'equals(Ljava/lang/Object;)Z', 'clone()Ljava/lang/Object;',
-               'toString()Ljava/lang/String;', 'notify()V', 'notifyAll()V', 'wait(J)V', 'wait(JI)V', 'wait()V', 'finalize()V'];
-    for (i = 0; i < 11; i++) a.push({ slot: i, self: 'java/lang/Object', m: OBJ[i] });
-    a.push({ slot: 11, self: 'Shapes$Shape', m: 'area()D', target: t11, vtableIndex: 11 });
-    a.push({ slot: 12, self: 'Shapes$Shape', m: 'describe()Ljava/lang/String;', target: 'Shapes$Shape.describe()（未覆写）' });
-    a.push({ slot: 13, self: 'Shapes$Resolvable', m: 'tag()Ljava/lang/String;', target: t13, miranda: true });
-    return a;
-  }
+  // ── 五张类表（锚点全量用；示意槽依据见 s2-layout 141–145 帧） ─────────
+  var vt = JVM.shapeSlots;
   var TAG_IFACE = '()Ljava/lang/String;';
   var K_SHAPES = { name: 'Shapes', cpCount: 83, flags: 'ACC_PUBLIC ACC_SUPER',
     methods: [{ name: 'main', desc: '([Ljava/lang/String;)V', flags: 'ACC_PUBLIC ACC_STATIC', codeLen: 63, maxStack: 7, maxLocals: 6 },
@@ -152,8 +143,8 @@
   var K_SHAPE = { name: 'Shapes$Shape', cpCount: 45, flags: 'ACC_ABSTRACT ACC_SUPER', superName: 'java/lang/Object',
     interfaces: ['Shapes$Resolvable'], fields: [],
     methods: [{ name: '<init>', desc: '()V', flags: '', codeLen: 5 },
-              { name: 'area', desc: '()D', flags: 'ACC_ABSTRACT', codeLen: null, vtableIndex: 11 },
-              { name: 'describe', desc: TAG_IFACE, flags: '', codeLen: 10, maxStack: 1, maxLocals: 1, vtableIndex: 12 }],
+              { name: 'area', desc: '()D', flags: 'ACC_ABSTRACT', codeLen: null, vtableSlot: 'area' },
+              { name: 'describe', desc: TAG_IFACE, flags: '', codeLen: 10, maxStack: 1, maxLocals: 1, vtableSlot: 'describe' }],
     cp: [{ idx: 7, kind: 'Methodref', text: 'Shapes$Shape.tag' + TAG_IFACE, state: 'unresolved' },
          { idx: 13, kind: 'InvokeDynamic', text: '#0:makeConcatWithConstants:(Ljava/lang/String;)' + TAG_IFACE, state: 'unresolved' },
          { idx: 36, kind: 'String', text: 'shape:\\u0001', state: 'unresolved' }],
@@ -161,8 +152,8 @@
   var K_CIRCLE = { name: 'Shapes$Circle', cpCount: 31, flags: 'ACC_SUPER', superName: 'Shapes$Shape', interfaces: [],
     fields: [{ name: 'r', sig: 'D', flags: '', offset: 16 }], size: 24,
     methods: [{ name: '<init>', desc: '(D)V', flags: '', codeLen: 10, maxStack: 3, maxLocals: 3 },
-              { name: 'area', desc: '()D', flags: '', codeLen: 14, maxStack: 4, maxLocals: 1, vtableIndex: 11 },
-              { name: 'tag', desc: TAG_IFACE, flags: 'ACC_PUBLIC', codeLen: 3, maxStack: 1, maxLocals: 1, vtableIndex: 13 }],
+              { name: 'area', desc: '()D', flags: '', codeLen: 14, maxStack: 4, maxLocals: 1, vtableSlot: 'area' },
+              { name: 'tag', desc: TAG_IFACE, flags: 'ACC_PUBLIC', codeLen: 3, maxStack: 1, maxLocals: 1, vtableSlot: 'tag' }],
     cp: [{ idx: 1, kind: 'Methodref', text: 'Shapes$Shape."<init>":()V', state: 'unresolved' },
          { idx: 7, kind: 'Fieldref', text: 'Shapes$Circle.r:D', state: 'unresolved' },
          { idx: 13, kind: 'Double', text: '3.14159d', state: 'unresolved' },
@@ -172,8 +163,8 @@
   var K_SQUARE = { name: 'Shapes$Square', cpCount: 29, flags: 'ACC_SUPER', superName: 'Shapes$Shape', interfaces: [],
     fields: [{ name: 'side', sig: 'D', flags: '', offset: 16 }], size: 24,
     methods: [{ name: '<init>', desc: '(D)V', flags: '', codeLen: 10, maxStack: 3, maxLocals: 3 },
-              { name: 'area', desc: '()D', flags: '', codeLen: 10, maxStack: 4, maxLocals: 1, vtableIndex: 11 },
-              { name: 'tag', desc: TAG_IFACE, flags: 'ACC_PUBLIC', codeLen: 3, maxStack: 1, maxLocals: 1, vtableIndex: 13 }],
+              { name: 'area', desc: '()D', flags: '', codeLen: 10, maxStack: 4, maxLocals: 1, vtableSlot: 'area' },
+              { name: 'tag', desc: TAG_IFACE, flags: 'ACC_PUBLIC', codeLen: 3, maxStack: 1, maxLocals: 1, vtableSlot: 'tag' }],
     cp: [{ idx: 1, kind: 'Methodref', text: 'Shapes$Shape."<init>":()V', state: 'unresolved' },
          { idx: 7, kind: 'Fieldref', text: 'Shapes$Square.side:D', state: 'unresolved' },
          { idx: 13, kind: 'String', text: 'square', state: 'unresolved' }],
@@ -351,7 +342,7 @@
     // ── 163 ────────────────────────────────────────────────────────────────
     f(163, {
       tag: 'verified', layer: 'jvms', focus: 'jvm',
-      src: K(26, 31, 'aload_1', 'main', 'Shapes', 37),
+      src: K(27, 31, 'aload_1', 'main', 'Shapes', 37),
       pc: { thread: 'main', klass: 'Shapes', method: 'main', bci: 31, kind: 'java' },
       threads: st([F('Shapes', 'main', 31, mainLocals(1), [], null)]),
       heap: { used: used(0x2048), upsert: [SQUARE_S, arrWith('Circle@0x2018', 'Square@0x2030')] },
@@ -458,11 +449,11 @@
       pc: { thread: 'main', klass: 'Shapes', method: 'print', bci: 3, kind: 'java' },
       threads: st([
         F('Shapes', 'main', 53, mainLocals(4, 'Circle@0x2018'), [], '#45'),
-        F('Shapes', 'print', 3, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')], [O('PrintStream@0x200', 'Ljava/io/PrintStream;')], '#7')]),
-      what: 'getstatic 的效果：栈上一格 PrintStream@0x200（堆面板里那个引导期就在的 PrintStream）。即将 `3: aload_0` 把 s 压上。',
+        F('Shapes', 'print', 3, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')], [O('PrintStream@0x100200', 'Ljava/io/PrintStream;')], '#7')]),
+      what: 'getstatic 的效果：栈上一格 PrintStream@0x100200（堆面板里那个引导期就在的 PrintStream）。即将 `3: aload_0` 把 s 压上。',
       why: '控制台那一格不是新对象：PrintStream 是 S1 的 System.<clinit> + setOut0 建好的，S2 只是又一次 getstatic 取引用 —— 这也是每个场景的锚点都带着它的原因。',
       next: 'bci 4：invokevirtual #13 describe —— 第一次真正的虚分派。',
-      cite: 'sources.js print.instrs bci 0/3；JVM.READY.objs 里的 java/io/PrintStream@0x200；JVMS §6.5 aload_0'
+      cite: 'sources.js print.instrs bci 0/3；JVM.READY.objs 里的 java/io/PrintStream@0x100200；JVMS §6.5 aload_0'
     }),
     // ── 172 ★ 第一次 invokevirtual ─────────────────────────────────────────
     f(172, {
@@ -473,9 +464,9 @@
       threads: st([
         F('Shapes', 'main', 53, mainLocals(4, 'Circle@0x2018'), [], '#45'),
         F('Shapes', 'print', 4, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('Circle@0x2018', 'LShapes$Shape;')], '#13')]),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('Circle@0x2018', 'LShapes$Shape;')], '#13')]),
       what: '`4: invokevirtual #13 // Method Shapes$Shape.describe:()Ljava/lang/String;`：栈上 (PrintStream, Shape 引用)，#13 静态解析到 Shapes$Shape.describe。',
-      why: 'describe 在 Shape 的 vtable[12]，Circle/Square 谁都没覆写它 → 两轮的 Method* 相同。这一格和 177 帧的 #19（area，槽 11，两轮不同）是同一条方法链上的对照：同一个 print、同一个 klass，一个必分派、一个虚分派。',
+      why: 'describe 在 Shape 的 vtable[describe]，Circle/Square 谁都没覆写它 → 两轮的 Method* 相同。这一格和 177 帧的 #19（area，槽 area，两轮不同）是同一条方法链上的对照：同一个 print、同一个 klass，一个必分派、一个虚分派。',
       next: '下一帧压出 describe 的新栈帧，this = Circle@0x2018。',
       cite: 'sources.js print.instrs bci 4 + Shapes.cp #13 Methodref Shapes$Shape.describe:()Ljava/lang/String;；JVMS §5.4.3.3、§6.5 invokevirtual',
       mt: { classes: [{ name: 'Shapes', cp: [{ idx: 13, kind: 'Methodref', text: 'Shapes$Shape.describe:()Ljava/lang/String;', state: 'resolved' }] }] }
@@ -485,16 +476,16 @@
       tag: 'verified', layer: 'jvms', focus: 'jvm',
       src: { kind: 'byte', cls: 'Shapes$Shape', method: 'describe', bci: 1, expect: 'invokevirtual' },
       pc: { thread: 'main', klass: 'Shapes$Shape', method: 'describe', bci: 1, kind: 'java',
-            target: 'Shapes$Shape.tag()Ljava/lang/String; → vtable[13]（miranda 槽）', cpRef: '#7', vtableIndex: 13 },
+            target: 'Shapes$Shape.tag()Ljava/lang/String; → vtable[tag]（miranda 槽）', cpRef: '#7', vtableSlot: 'tag' },
       threads: st([
         F('Shapes', 'main', 53, mainLocals(4, 'Circle@0x2018'), [], '#45'),
         F('Shapes', 'print', 4, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('Circle@0x2018', 'LShapes$Shape;')], '#13'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('Circle@0x2018', 'LShapes$Shape;')], '#13'),
         F('Shapes$Shape', 'describe', 1, [L(0, 'this', 'LShapes$Shape;', 'Circle@0x2018')],
           [O('Circle@0x2018（this，实际类型 Circle）', 'LShapes$Shape;')], '#7')]),
       what: 'describe 的 `1: invokevirtual #7 // Shapes$Shape.tag:()Ljava/lang/String;` —— 助记符是 invokevirtual，不是 invokeinterface（148 帧实测过）。栈深 1：只有一个 this。',
-      why: '被调者是 this、静态类型是 Shapes$Shape（一个类），所以 javac 引用类的方法；解析沿"Shape → 父接口 Resolvable"找到 tag，落到 Shape 的 vtable[13]（布局阶段补的 miranda 槽）。itable 在这一格根本没参与 —— 接口方法一旦被类继承并在类上调用，走的就是 vtable。',
-      next: '下一帧压 tag 的新栈帧；槽 13 里此刻是 Circle.tag。',
+      why: '被调者是 this、静态类型是 Shapes$Shape（一个类），所以 javac 引用类的方法；解析沿"Shape → 父接口 Resolvable"找到 tag，落到 Shape 的 vtable[tag]（布局阶段补的 miranda 槽）。itable 在这一格根本没参与 —— 接口方法一旦被类继承并在类上调用，走的就是 vtable。',
+      next: '下一帧压 tag 的新栈帧；槽 tag 里此刻是 Circle.tag。',
       cite: 'sources.js describe.instrs bci 1 + Shape.cp #7 Methodref Shapes$Shape.tag:()Ljava/lang/String;；JVMS §5.4.3.3 第 4 步、§6.5 invokevirtual',
       mt: { currentClass: 'Shapes$Shape', classes: [{ name: 'Shapes$Shape', cp: [{ idx: 7, kind: 'Methodref', text: 'Shapes$Shape.tag:()Ljava/lang/String;', state: 'resolved' }] }] }
     }),
@@ -503,19 +494,19 @@
       tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'byte', cls: 'Shapes$Circle', method: 'tag', bci: 0, expect: 'ldc' },
       pc: { thread: 'main', klass: 'Shapes$Circle', method: 'tag', bci: 0, kind: 'java',
-            target: 'Shapes$Circle.tag()Ljava/lang/String;（vtable[13] 的分派结果）', vtableIndex: 13, cpRef: '#15' },
+            target: 'Shapes$Circle.tag()Ljava/lang/String;（vtable[tag] 的分派结果）', vtableSlot: 'tag', cpRef: '#15' },
       threads: st([
         F('Shapes', 'main', 53, mainLocals(4, 'Circle@0x2018'), [], '#45'),
         F('Shapes', 'print', 4, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('Circle@0x2018', 'LShapes$Shape;')], '#13'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('Circle@0x2018', 'LShapes$Shape;')], '#13'),
         F('Shapes$Shape', 'describe', 1, [L(0, 'this', 'LShapes$Shape;', 'Circle@0x2018')], [], '#7'),
         F('Shapes$Circle', 'tag', 0, [L(0, 'this', 'LShapes$Circle;', 'Circle@0x2018')], [], '#15')]),
       mt: { currentClass: 'Shapes$Circle', classes: [{ name: 'Shapes$Circle',
         vtable: K_CIRCLE.vtable, itable: K_CIRCLE.itable }] },
-      what: '栈深 4 帧（main → print → describe → tag）。分派已经发生完：解释器读 Circle 的 vtable[13] 拿到 Shapes$Circle.tag 的 Method*，压了新栈帧；describe 那一帧的操作数栈此刻是空的（this 已被弹掉）。',
+      what: '栈深 4 帧（main → print → describe → tag）。分派已经发生完：解释器读 Circle 的 vtable[tag] 拿到 Shapes$Circle.tag 的 Method*，压了新栈帧；describe 那一帧的操作数栈此刻是空的（this 已被弹掉）。',
       why: '为什么 describe 的栈是 0 格：invokevirtual 弹出接收者，新帧把它当 slot0。"多态"在图上就这么点动静 —— 一次数组下标，没有二分、没有遍历继承链。itable 里那格 off 0 → Circle.tag 同时存在，但这条调用点没查它。',
       next: '`0: ldc #15 // String circle`：常量池里的字符串字面量此刻才实例化。',
-      cite: 'JVMS §6.5 invokevirtual 的运行时分派、§5.4.6；槽位号推演（见 s2-layout 141–145 帧的依据）'
+      cite: 'JVMS §6.5 invokevirtual 的运行时分派、§5.4.6；示意槽（见 s2-layout 141–145 帧的依据）'
     }),
     // ── 175 ────────────────────────────────────────────────────────────────
     f(175, {
@@ -525,7 +516,7 @@
       threads: st([
         F('Shapes', 'main', 53, mainLocals(4, 'Circle@0x2018'), [], '#45'),
         F('Shapes', 'print', 4, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('Circle@0x2018', 'LShapes$Shape;')], '#13'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('Circle@0x2018', 'LShapes$Shape;')], '#13'),
         F('Shapes$Shape', 'describe', 1, [L(0, 'this', 'LShapes$Shape;', 'Circle@0x2018')], [], '#7'),
         F('Shapes$Circle', 'tag', 2, [L(0, 'this', 'LShapes$Circle;', 'Circle@0x2018')],
           [O('String "circle"@0x2048', 'Ljava/lang/String;')], '#15')]),
@@ -544,7 +535,7 @@
       threads: st([
         F('Shapes', 'main', 53, mainLocals(4, 'Circle@0x2018'), [], '#45'),
         F('Shapes', 'print', 4, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('Circle@0x2018', 'LShapes$Shape;')], '#13'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('Circle@0x2018', 'LShapes$Shape;')], '#13'),
         F('Shapes$Shape', 'describe', 4, [L(0, 'this', 'LShapes$Shape;', 'Circle@0x2018')],
           [O('String "circle"@0x2048（tag 的返回值）', 'Ljava/lang/String;')], '#13')]),
       what: '`4: invokedynamic #13, 0`：将把"shape:" 与刚返回的 "circle" 拼起来 —— 只点一层，不展开 LambdaForm / StringConcatFactory 的内部。',
@@ -562,17 +553,17 @@
       tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: K(23, 8, 'invokevirtual #19', 'print'),
       pc: { thread: 'main', klass: 'Shapes', method: 'print', bci: 8, kind: 'java',
-            target: 'Shapes$Circle.area()D（vtable[11] 解析结果；静态解析目标是 Shapes$Shape.area）', vtableIndex: 11, cpRef: '#19' },
+            target: 'Shapes$Circle.area()D（vtable[area] 解析结果；静态解析目标是 Shapes$Shape.area）', vtableSlot: 'area', cpRef: '#19' },
       threads: st([
         F('Shapes', 'main', 53, mainLocals(4, 'Circle@0x2018'), [], '#45'),
         F('Shapes', 'print', 8, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('String "shape:circle"@0x2078', 'Ljava/lang/String;'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('String "shape:circle"@0x2078', 'Ljava/lang/String;'),
            O('Circle@0x2018', 'LShapes$Shape;')], '#19')]),
       heap: { used: used(0x20b0), tlab: tlab(0x20b0), upsert: strPair(0x2078, 0x2090, 'shape:circle') },
-      what: '`8: invokevirtual #19 // Method Shapes$Shape.area:()D` —— ★ 第一次：同一个 #19、同一个槽 11，此刻取到的是 Shapes$Circle.area。栈上三格（PrintStream、拼好的字符串、this），正好 max_stack=4 的下沿。',
-      why: '静态解析只确定"目标是 Shapes$Shape.area"（抽象方法），运行时分派看 Circle@0x2018 的 klass → vtable[11]。describe 的帧已经弹掉、拼接结果 @0x2078 与它的 byte[]@0x2090（12 字符 → 32B）留在 Eden 里。',
+      what: '`8: invokevirtual #19 // Method Shapes$Shape.area:()D` —— ★ 第一次：同一个 #19、同一个槽 area，此刻取到的是 Shapes$Circle.area。栈上三格（PrintStream、拼好的字符串、this），正好 max_stack=4 的下沿。',
+      why: '静态解析只确定"目标是 Shapes$Shape.area"（抽象方法），运行时分派看 Circle@0x2018 的 klass → vtable[area]。describe 的帧已经弹掉、拼接结果 @0x2078 与它的 byte[]@0x2090（12 字符 → 32B）留在 Eden 里。',
       next: '下一帧压 Circle.area 的栈帧，操作数栈空。',
-      cite: 'sources.js print.instrs bci 8 + Shapes.cp #19 Methodref Shapes$Shape.area:()D；JVMS §6.5 invokevirtual；槽位号推演',
+      cite: 'sources.js print.instrs bci 8 + Shapes.cp #19 Methodref Shapes$Shape.area:()D；JVMS §6.5 invokevirtual；示意槽',
       mt: { currentClass: 'Shapes$Circle', classes: [{ name: 'Shapes', cp: [{ idx: 19, kind: 'Methodref', text: 'Shapes$Shape.area:()D', state: 'resolved' }] }] }
     }),
     // ── 178 ────────────────────────────────────────────────────────────────
@@ -580,11 +571,11 @@
       tag: 'verified', layer: 'jvms', focus: 'jvm',
       src: { kind: 'byte', cls: 'Shapes$Circle', method: 'area', bci: 0, endBci: 4, expect: 'ldc2_w' },
       pc: { thread: 'main', klass: 'Shapes$Circle', method: 'area', bci: 0, kind: 'java',
-            target: 'Shapes$Circle.area()D', vtableIndex: 11, cpRef: '#13' },
+            target: 'Shapes$Circle.area()D', vtableSlot: 'area', cpRef: '#13' },
       threads: st([
         F('Shapes', 'main', 53, mainLocals(4, 'Circle@0x2018'), [], '#45'),
         F('Shapes', 'print', 8, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('String "shape:circle"@0x2078', 'Ljava/lang/String;')], '#19'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('String "shape:circle"@0x2078', 'Ljava/lang/String;')], '#19'),
         F('Shapes$Circle', 'area', 0, [L(0, 'this', 'LShapes$Circle;', 'Circle@0x2018')], [], '#13')]),
       what: 'Circle.area 的帧压上（第 3 层），this 从 print 的栈上被弹走：`0: ldc2_w #13 // double 3.14159d` —— 又是 3 字节指令、又是压两格。',
       why: '3.14159 这个常量住在 Shapes$Circle 自己的常量池 #13（#14 是空号）。area 的 max_stack=4：pi 两格 + r 两格同时在场的那一刻就是 4。',
@@ -599,7 +590,7 @@
       threads: st([
         F('Shapes', 'main', 53, mainLocals(4, 'Circle@0x2018'), [], '#45'),
         F('Shapes', 'print', 8, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('String "shape:circle"@0x2078', 'Ljava/lang/String;')], '#19'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('String "shape:circle"@0x2078', 'Ljava/lang/String;')], '#19'),
         F('Shapes$Circle', 'area', 7, [L(0, 'this', 'LShapes$Circle;', 'Circle@0x2018')],
           [O('3.14159（低 32 位）', 'D'), O('3.14159（高 32 位）', 'D'),
            O('2.0（r，低 32 位）', 'D'), O('2.0（r，高 32 位）', 'D')], '#7')]),
@@ -616,7 +607,7 @@
       threads: st([
         F('Shapes', 'main', 53, mainLocals(4, 'Circle@0x2018'), [], '#45'),
         F('Shapes', 'print', 8, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('String "shape:circle"@0x2078', 'Ljava/lang/String;')], '#19'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('String "shape:circle"@0x2078', 'Ljava/lang/String;')], '#19'),
         F('Shapes$Circle', 'area', 13, [L(0, 'this', 'LShapes$Circle;', 'Circle@0x2018')],
           [O('12.56636（低 32 位）', 'D'), O('12.56636（高 32 位）', 'D')], null)]),
       what: '`8: aload_0 / 9: getfield #7 / 12: dmul` 走完：两次 dmul 各弹四格压两格，栈上剩 12.56636 的两格 —— `13: dreturn` 就要把它们还给调用者。',
@@ -632,7 +623,7 @@
       threads: st([
         F('Shapes', 'main', 53, mainLocals(4, 'Circle@0x2018'), [], '#45'),
         F('Shapes', 'print', 16, [L(0, 's', 'LShapes$Shape;', 'Circle@0x2018')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'),
            O('String "shape:circle 12.56636"@0x20b0', 'Ljava/lang/String;')], '#27')]),
       heap: { used: used(0x20f0), tlab: tlab(0x20f0), upsert: strPair(0x20b0, 0x20c8, 'shape:circle 12.56636') },
       what: '`11: invokedynamic #23, 0`（配方 `\\u0001 \\u0001`，把 describe 的字符串与 area 的 double 拼成一行）与随之而来的 `16: invokevirtual #27 // PrintStream.println`：栈上又回到两格。',
@@ -648,7 +639,7 @@
     }),
     // ── 182 第一行上屏 ─────────────────────────────────────────────────────
     f(182, {
-      tag: 'verified', layer: 'os', focus: 'term',
+      tag: 'inferred', layer: 'os', focus: 'term',
       src: { kind: 'os', cls: 'Shapes', method: 'print', note: 'println → writeln → write(1,…)' },
       pc: { thread: 'main', klass: 'Shapes', method: 'main', bci: 56, kind: 'java' },
       threads: st([F('Shapes', 'main', 56, mainLocals(4), [], null)]),
@@ -696,17 +687,17 @@
       tag: 'verified', layer: 'jvms', focus: 'jvm',
       src: K(6, 1, 'invokevirtual #7', 'describe', 'Shapes$Shape'),
       pc: { thread: 'main', klass: 'Shapes$Shape', method: 'describe', bci: 1, kind: 'java',
-            target: 'Shapes$Shape.tag()Ljava/lang/String; → vtable[13]', vtableIndex: 13, cpRef: '#7' },
+            target: 'Shapes$Shape.tag()Ljava/lang/String; → vtable[tag]', vtableSlot: 'tag', cpRef: '#7' },
       threads: st([
         F('Shapes', 'main', 53, mainLocals(5, 'Square@0x2030'), [], '#45'),
         F('Shapes', 'print', 4, [L(0, 's', 'LShapes$Shape;', 'Square@0x2030')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('Square@0x2030', 'LShapes$Shape;')], '#13'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('Square@0x2030', 'LShapes$Shape;')], '#13'),
         F('Shapes$Shape', 'describe', 1, [L(0, 'this', 'LShapes$Shape;', 'Square@0x2030')],
           [O('Square@0x2030（this，实际类型 Square）', 'LShapes$Shape;')], '#7')]),
       what: '第二轮的 print → describe 已经压好（`0 getstatic / 3 aload_0 / 4 invokevirtual describe / 0 aload_0` 四条与第一轮逐条同构，并成一帧）：现在又站在 describe 的 `1: invokevirtual #7 tag`，this 是 Square@0x2030。',
-      why: '同一条指令、同一个 CP 项 #7、同一个槽 13 —— 但 Square 的 vtable[13] 里躺的是 Shapes$Square.tag。上一轮的 itable 那格（off 0 → Circle.tag）与这一轮的（off 0 → Square.tag）同样各不相干：本轮还是没人查 itable。',
+      why: '同一条指令、同一个 CP 项 #7、同一个槽 tag —— 但 Square 的 vtable[tag] 里躺的是 Shapes$Square.tag。上一轮的 itable 那格（off 0 → Circle.tag）与这一轮的（off 0 → Square.tag）同样各不相干：本轮还是没人查 itable。',
       next: '下一帧压 Square.tag 的栈帧。',
-      cite: 'sources.js describe.instrs bci 1 + Shape.cp #7；JVMS §6.5 invokevirtual；槽位号推演（布局 141–145 帧）',
+      cite: 'sources.js describe.instrs bci 1 + Shape.cp #7；JVMS §6.5 invokevirtual；示意槽（布局 141–145 帧）',
       mt: { currentClass: 'Shapes$Square', classes: [{ name: 'Shapes$Square', vtable: K_SQUARE.vtable, itable: K_SQUARE.itable }] }
     }),
     // ── 187 ────────────────────────────────────────────────────────────────
@@ -714,11 +705,11 @@
       tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'byte', cls: 'Shapes$Square', method: 'tag', bci: 0, expect: 'ldc' },
       pc: { thread: 'main', klass: 'Shapes$Square', method: 'tag', bci: 0, kind: 'java',
-            target: 'Shapes$Square.tag()Ljava/lang/String;（vtable[13] 的分派结果）', vtableIndex: 13, cpRef: '#13' },
+            target: 'Shapes$Square.tag()Ljava/lang/String;（vtable[tag] 的分派结果）', vtableSlot: 'tag', cpRef: '#13' },
       threads: st([
         F('Shapes', 'main', 53, mainLocals(5, 'Square@0x2030'), [], '#45'),
         F('Shapes', 'print', 4, [L(0, 's', 'LShapes$Shape;', 'Square@0x2030')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('Square@0x2030', 'LShapes$Shape;')], '#13'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('Square@0x2030', 'LShapes$Shape;')], '#13'),
         F('Shapes$Shape', 'describe', 1, [L(0, 'this', 'LShapes$Shape;', 'Square@0x2030')], [], '#7'),
         F('Shapes$Square', 'tag', 0, [L(0, 'this', 'LShapes$Square;', 'Square@0x2030')], [], '#13')]),
       what: '`0: ldc #13 // String square` —— Square 的 tag 压在它自己常量池的 #13，Circle 压在 #15：两个不同的下标、同一个方法名。',
@@ -732,15 +723,15 @@
       tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: K(23, 8, 'invokevirtual #19', 'print'),
       pc: { thread: 'main', klass: 'Shapes', method: 'print', bci: 8, kind: 'java',
-            target: 'Shapes$Square.area()D（vtable[11] 解析结果；静态解析目标仍是 Shapes$Shape.area）', vtableIndex: 11, cpRef: '#19' },
+            target: 'Shapes$Square.area()D（vtable[area] 解析结果；静态解析目标仍是 Shapes$Shape.area）', vtableSlot: 'area', cpRef: '#19' },
       threads: st([
         F('Shapes', 'main', 53, mainLocals(5, 'Square@0x2030'), [], '#45'),
         F('Shapes', 'print', 8, [L(0, 's', 'LShapes$Shape;', 'Square@0x2030')],
-          [O('PrintStream@0x200', 'Ljava/io/PrintStream;'), O('String "shape:square"@0x2120', 'Ljava/lang/String;'),
+          [O('PrintStream@0x100200', 'Ljava/io/PrintStream;'), O('String "shape:square"@0x2120', 'Ljava/lang/String;'),
            O('Square@0x2030', 'LShapes$Shape;')], '#19')]),
       heap: { used: used(0x2158), tlab: tlab(0x2158), upsert: strPair(0x20f0, 0x2108, 'square').concat(strPair(0x2120, 0x2138, 'shape:square')) },
-      what: '★ 第二次 `8: invokevirtual #19`：字节码一字不差、CP 项还是 #19、槽还是 11，取到的 Method* 换成了 Shapes$Square.area。',
-      why: '中间那些与第一轮同构的指令（tag 的 areturn、describe 的 invokedynamic + areturn、print 的 aload_0）并进这一帧落效果：堆上多出 String "square"@0x20f0 + byte[6]@0x2108、"shape:square"@0x2120 + byte[12]@0x2138。这一帧就是 177 帧的镜像 —— 两帧的 (cpRef, vtableIndex) 完全相同、pc.target 不同，s2-end 的对照帧只搬这两格数据。',
+      what: '第二次执行同一条 BCI 8 的 invokevirtual #19。接收者是 Square@0x2030，同一个 area 槽现在选中 Shapes$Square.area()D。',
+      why: '符号引用仍解析到 Shape.area。每次调用按实际接收者选择具体实现，Square 将返回 3.0 × 3.0 = 9.0。',
       next: '下一帧：Square.area 的 dreturn，9.0 两格。',
       cite: 'sources.js print.instrs bci 8 + Shapes.cp #19；JVMS §6.5 invokevirtual；分派目标与槽位推演（布局 144/145 帧）',
       mt: { currentClass: 'Shapes$Square', classes: [{ name: 'Shapes$Square', vtable: K_SQUARE.vtable }] }
@@ -754,8 +745,8 @@
       heap: { used: used(0x2190), tlab: tlab(0x2190), upsert: strPair(0x2158, 0x2170, 'shape:square 9.0') },
       term: { put: 'shape:square 9.0\n' },
       what: '尾巴一帧落完：Square.area 的 `8: dmul / 9: dreturn` 得 9.0（3.0×3.0，没有 π），print 拼接 + println 上第二行；main 回到 56 → 59 → 39 → `42 if_icmpge 62` 这回收真（i=2 ≥ 2）→ `62: return`。',
-      why: '为什么 Square 的 area 只有 6 条指令、10 字节而 Circle 是 8 条 14 字节：少了 ldc2_w 那个常量乘数（127 帧对过账）。两轮共用同一批字节码，控制台两行的差别全在 vtable[11]/[13] 那两格的 Method* 上。',
-      next: '阶段 s2-end：把两轮的 #19 与槽 11 并排摆出来，收堆上的图。',
+      why: '为什么 Square 的 area 只有 6 条指令、10 字节而 Circle 是 8 条 14 字节：少了 ldc2_w 那个常量乘数（127 帧对过账）。两轮共用同一批字节码，控制台两行的差别全在 vtable[area]/[tag] 那两格的 Method* 上。',
+      next: '阶段 s2-end：把两轮的 #19 与槽 area 并排摆出来，收堆上的图。',
       cite: 'sources.js Square.area.instrs（6 条 / code_length 10）+ main.jumpTargets 42→62；java Shapes 实跑输出两行',
       evidence: { cmd: 'java -Xms64m -Xmx64m Shapes', out: ['shape:circle 12.56636', 'shape:square 9.0'] }
     })

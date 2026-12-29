@@ -89,24 +89,32 @@
   // String 的字段偏移一律按 facts._provenance.objSizes.out 的 jol 原文：
   //   off 12 int hash / off 16 byte coder / off 17 boolean hashIsZero / 18-19 padding / off 20 byte[] value
   // （P0 把这一格统一到过 scenes.js 的旧抄本 value@12/hash@16/coder@20，那是倒过来的，本轮改回实测序）。
-  var MAIN_STRING = { addr: A(0x3b0), cls: 'java/lang/String', size: 24, gen: 'old', byStep: 67, layout: [
+  var MAIN_STRING = { addr: JVM.oldAddr(0x3b0), cls: 'java/lang/String', size: 24, gen: 'old', byStep: 67, layout: [
     { off: 0, sz: 8, name: 'markWord', val: '0x0000000000000001（unlocked, age 0 —— 同型推演：jol 的样本是 "Hello, world" 那一枚）' },
     { off: 8, sz: 4, name: 'compressed klass', val: '0x0000ec10（jol 实测 java.lang.String 的 klass id，逐类常量）' },
     { off: 12, sz: 4, name: 'hash', val: '0 (未算)' },
     { off: 16, sz: 2, name: 'coder + hashIsZero', val: '0 (LATIN1) + false' },
     { off: 18, sz: 2, name: 'alignment gap', val: '—' },
-    { off: 20, sz: 4, name: 'value', val: 'byte[]@0x3d8' } ] };
+    { off: 20, sz: 4, name: 'value', val: 'byte[]@0x1003d8' } ] };
   JVM.MAIN_STRING = MAIN_STRING;
 
   JVM.BASE_OBJS = R.objs.map(function (o) {
     if (o.cls === 'java/lang/Thread') {
-      return threadObj240(A(0x2c0), { gen: 'old', name: 'main', tid: '1', byStep: 67, status: '1（RUNNABLE）',
+      return threadObj240(JVM.oldAddr(0x2c0), { gen: 'old', name: 'main', tid: '1', byStep: 67, status: '1（RUNNABLE）',
         eetop: '0x…4a0210（已回填）', target: 'null（main 没有 Runnable）' });
     }
-    if (o.addr === A(0x3b0)) return MAIN_STRING;
+    if (o.addr === JVM.oldAddr(0x3b0)) return MAIN_STRING;
     return o;
   });
   JVM.SEGS.ready = JVM.SEGS.ready || R.mappings;
+  // The other three programs start with an empty argument array in region 0.
+  JVM.APP_OBJS = JVM.BASE_OBJS.concat([{
+    addr: A(0x1040), cls: '[Ljava/lang/String;', size: 16, gen: 'young',
+    layout: [{ off: 0, sz: 8, name: 'markWord', val: '示意' },
+      { off: 8, sz: 4, name: 'compressed klass', val: 'String[]' },
+      { off: 12, sz: 4, name: 'length', val: '0' }]
+  }]);
+
   var B = JVM.BASE_OBJS;
   // 主线程栈：facts.proc.maps 里 thread (anon) rw-p 有 19 条，面板按 name#perm 只能留一条代表，
   // 这里取第 3 条（前两条被 meminit 用作 VM Thread / GC Thread#0）。段名一律用实测名，V6 才回查得到。
@@ -151,13 +159,14 @@
       maps: { base: JVM.MAPS_BASE, upsert: PREV ? PREV.maps.mappings : JVM.SEGS.ready },
       phys: { upsert: PREV ? PREV.phys.bars : R.bars.slice(2, 9) },
       term: { lines: [''] },
-      what: '进入系统字典：内存子系统已就绪，开始从 jimage 里读第一个 class 的字节。',
-      why: 'bootstrap 阶段跑在 launcher 那个 native 线程上（还没有能跑 Java 方法的 JavaThread），所以 currentThread 仍是 launcher —— 顶栏 Java 口径此刻是空的，只有 OS 与 HotSpot 视角在动。锚点把上一阶段末帧的线程/段/对象整套接着画，漏一项 V10 就红。',
-      next: 'mmap lib/modules（jimage 镜像），然后解析 java.lang.Object 的 ClassFile。',
-      cite: 'JVMS §5.3.1 启动；systemDictionary.cpp 的 initialize / resolve_pre_order',
-      evidence: { cmd: 'jcmd <pid> VM.native_memory summary', out: ['  Class (reserved=1048696KB, committed=248KB)', '    (classes #930)', '    (  instance classes #813, array classes #117)'] }
+      what: '主 JavaThread 已存在。引导加载器优先尝试使用 CDS 共享归档中的类元数据。',
+      why: '本次 JDK 17 对照运行中，Object、String 和 Class 的加载来源为 shared objects file。下文另行展开未命中时的 class 文件解析。',
+      next: '查看运行时镜像，了解未命中归档时可以从哪里读类。',
+      cite: 'OpenJDK 17 · SystemDictionary、vmClasses.cpp · java -Xlog:class+load=info Hello',
+      evidence: null
     },
     {
+      mode: '未命中示例',
       scene: 'startup', phase: 'bootstrap', tag: 'verified', layer: 'os', focus: 'maps',
       src: { kind: 'os', cls: null, note: 'mmap lib/modules' },
       pc: { thread: 'launcher', klass: null, method: 'jimage::mmap', bci: null, kind: 'native', sym: 'jimage_file::open+mmap@libjimage.so' },
@@ -172,12 +181,13 @@
         '72 mmap(NULL, 128901124, PROT_READ, MAP_SHARED, 3, 0) = 0x716748400000'] }
     },
     {
+      mode: '未命中示例',
       scene: 'startup', phase: 'bootstrap', tag: 'verified', layer: 'os', focus: 'maps',
       src: { kind: 'cpp', cls: 'imageFile.cpp', note: 'jimage_file::validate_header / index 目录' },
       pc: { thread: 'launcher', klass: null, method: 'jimage::header_limit', bci: null, kind: 'native', sym: 'jimage_file::validate_header@libjimage.so' },
       what: 'jimage 头落位：magic ' + (MOD.headerMagic || 'dadafeca') + '、version ' + (MOD.version || '1.0') + '、resource count ' + (MOD.entryCount || 29482) + '，' + (MOD.moduleCount || 70) + ' 个模块的目录全在这 125884KB 里。',
       why: 'magic 是文件头 4 字节按小端读出来的 dadafeca（u32 = 0xcafedada）——设计文档里猜的 0x0b1f… 不对，以 facts.modules 实测为准。Locations 608727B / Strings 646815B / Index 1491426B，索引本身只占镜像的 1% 左右；而解析这个格式的库只有 12KB（maps 里的 libjimage.so#r-xp），Tab2 在这一帧多出一格。',
-      next: 'SystemDictionary::resolve_pre_order("java/lang/Object")：按目录定位 /modules/java.base/java/lang/Object.class。',
+      next: '假设 Object 未命中 CDS，查看 Object.class 的结构。',
       cite: 'facts.modules（headerHex、jimageInfo、jimageListLines=27364）；jimage info / xxd -l 64；facts.proc.maps 的 libjimage.so#r-xp',
       maps: { upsert: [ JVM.seg('libjimage.so', 'libjimage.so', 'r-xp') ], highlight: 'libjimage.so' },
       evidence: { cmd: 'jimage info $JAVA/lib/modules', out: [
@@ -185,17 +195,19 @@
         '  Resource Count: 29482   Locations Size: 608727   Strings Size: 646815   Index Size: 1491426'] }
     },
     {
+      mode: '未命中示例',
       scene: 'startup', phase: 'bootstrap', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'cpp', cls: 'systemDictionary.cpp', note: 'resolve_pre_order → ClassFileParser::run' },
       pc: { thread: 'launcher', klass: 'java/lang/Object', method: null, bci: null, kind: 'vm', sym: 'SystemDictionary::resolve_pre_order' },
-      what: '解析第一个类：从镜像里取出 java/lang/Object.class 的 ' + (cfile('java.lang.Object').bytes || 1895) + ' 字节，交给 ClassFileParser 逐段读。',
-      why: 'pre_order 是"先父后子"：任何类都要先把它的父类链拉完，而所有链都止于 java.lang.Object —— 所以它必定是 JVM 里第一个进字典的类。',
+      what: '在未命中归档的分支，ClassFileParser 从 Object.class 字节流解析类定义。',
+      why: '当归档命中时，HotSpot 可以恢复共享元数据，跳过这里展示的常规解析。',
       next: '读 ClassFile 头部：magic / version / CP 计数 / this_class / 方法表与字段表。',
       cite: 'JVMS §5.3.5 创建实例；sources.js 的 java.lang.Object.classFile.bytes = ' + (cfile('java.lang.Object').bytes || 1895),
       maps: { highlight: 'modules' }
     },
     {
-      scene: 'startup', phase: 'bootstrap', tag: 'verified', layer: 'jvms', focus: 'jvm',
+      mode: '未命中示例',
+      scene: 'startup', phase: 'bootstrap', tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: { kind: 'cpp', cls: 'classFileParser.cpp', note: 'parse_class_file_header' },
       pc: { thread: 'launcher', klass: 'java/lang/Object', method: null, bci: null, kind: 'vm', sym: 'ClassFileParser::parse_class_file_header' },
       what: 'Object 的 ClassFile 头部：' + (cfile('java.lang.Object').magic || 0xCAFEBABE).toString(16).toUpperCase() + ' → 改写为 0xCAFEBABE、minor ' + cfile('java.lang.Object').minor + ' / major ' + cfile('java.lang.Object').major + '、access 0x' + cfile('java.lang.Object').access.toString(16) + '、this_class #' + cfile('java.lang.Object').thisClass + '、super_class #' + cfile('java.lang.Object').superClass + '。',
@@ -207,6 +219,7 @@
       heap: { used: 16384 }
     },
     {
+      mode: '未命中示例',
       scene: 'startup', phase: 'bootstrap', tag: 'verified', layer: 'jvms', focus: 'jvm',
       src: { kind: 'cpp', cls: 'classFileParser.cpp', note: 'parse_constant_pool + parse_methods' },
       pc: { thread: 'launcher', klass: 'java/lang/Object', method: null, bci: null, kind: 'vm', sym: 'ClassFileParser::parse_method' },
@@ -222,37 +235,38 @@
       scene: 'startup', phase: 'bootstrap', tag: 'inferred', layer: 'hotspot', focus: 'maps',
       src: { kind: 'cpp', cls: 'instanceKlass.cpp', note: 'InstanceKlass 分配进 Class Space' },
       pc: { thread: 'launcher', klass: 'java/lang/Object', method: null, bci: null, kind: 'vm', sym: 'InstanceKlass::allocate_instance_klass' },
-      what: 'InstanceKlass + 运行时常量池（ConstantPool）落到 Metaspace / Class Space 的那两条 rw-p 段里 —— 类元数据不在堆上。',
-      why: 'JDK 17 没有永久代：Class 的元数据在 Native Memory 的 Class 区（实测 maps 有 class (anon) rw-p 64K 已提交 + 1048256K ---p 预留），只有 java.lang.Class 这个 Java 侧句柄在堆上。',
-      next: '给 Object 建第一个 java.lang.Class 对象 —— 堆在这一帧第一次被用。',
+      what: '两条路径汇合。Object 的类元数据已经可用，接下来要准备 Java 层 Class 镜像。',
+      why: 'HotSpot 在本地内存中保存类元数据，在 Java 堆上通过 java.lang.Class 对象向程序提供反射接口。',
+      next: '先使 java.lang.Class 本身可用。',
       cite: 'facts.proc.maps 的 class (anon) 段；facts.nmt.Class（classSpaceUsedKb=' + (F.nmt && F.nmt.Class && F.nmt.Class.classSpaceUsedKb) + '，终值）；JVMS §2.5.4',
       maps: { highlight: 'class (anon)' },
       mt: { metaspaceUsedKb: 16, classSpaceUsedKb: 8, classes: [{ name: 'java/lang/Object', klassAddress: '0x00000d68（jol 实测 compressed klass）' }] }
     },
     {
+      mt: { currentClass: 'java/lang/Class', classes: [{ name: 'java/lang/Class', superName: 'java/lang/Object' }] },
       scene: 'startup', phase: 'bootstrap', tag: 'inferred', layer: 'jvms', focus: 'jvm',
-      src: { kind: 'cpp', cls: 'systemDictionary.cpp', note: 'java.lang.Class 对象进堆' },
+      src: { kind: 'cpp', cls: 'vmClasses.cpp', note: 'vmClasses::resolve_all · Class_klass' },
       pc: { thread: 'launcher', klass: 'java/lang/Class', method: null, bci: null, kind: 'vm', sym: 'SystemDictionary::initialize' },
-      what: '堆上第一个对象出现：java.lang.Class（' + B[5].size + 'B @0x' + (B[5].addr - H.base).toString(16) + '），它的 klass 字段指回刚建好的 InstanceKlass。',
-      why: 'InstanceKlass 是 C++ 侧的实现，java.lang.Class 是它在 Java 侧的镜像 —— 两者一对一，反射拿到的就是这个对象。地址按 8 字节对齐（facts.flags.ObjectAlignmentInBytes=' + (F.flags && F.flags.ObjectAlignmentInBytes) + '）。',
-      next: '沿着 Object 往上：String / Class / System / Thread 四个必载类进字典。',
-      cite: 'JVMS §2.7（对象的表示）；facts.objSizes.java/lang/Object=16（对齐 8B → 头 12B + 4B gap）',
-      heap: { used: 49152, tlab: { top: A(0x1040) }, upsert: [ Object.assign({}, B[5], { byStep: 53 }) ] }
+      what: '先加载 java.lang.Class。早期加载的 Object 等类仍待恢复或补齐镜像。',
+      why: '要建立 Class 实例，VM 需要先获得 Class 自己的类元数据。',
+      next: '恢复归档镜像或为较早加载的类补建镜像。',
+      cite: 'OpenJDK 17 · vmClasses.cpp resolve_all → Class_klass、java_lang_Class::fixup_mirror',
+      heap: { used: 49152 }
     },
     {
       scene: 'startup', phase: 'bootstrap', tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: { kind: 'cpp', cls: 'systemDictionary.cpp', note: 'resolve_class（String/Class/System/Thread）' },
       pc: { thread: 'launcher', klass: 'java/lang/System', method: null, bci: null, kind: 'vm', sym: 'SystemDictionary::resolve_class' },
-      what: 'String / Class / System / Thread 四个必载类进字典，运行时常量池挂在 Metaspace 的 ConstantPool 上。',
-      why: 'JDK 17 没有永久代：类元数据与运行时常量池在 Native Memory 的 Class Space 里，字符串常量池在堆里（设计文档 §三 选型 1）。接下来四帧把每个类的实测尺寸摊开。',
+      what: 'Class 就绪后，恢复或补齐先前加载的类镜像。堆中选取 Object 的 Class 镜像作为示例。',
+      why: '图中只展示部分对象，无法从这份快照判断哪个对象最先分配。',
       next: '逐个看它们的 ClassFile 头：先是 java.lang.String。',
-      cite: 'JVMS §2.5.4 / §5.4.3；facts.nmt.Class',
+      cite: 'OpenJDK 17 · vmClasses.cpp、javaClasses.cpp · 镜像地址为示意',
       mt: { loadedCount: 132, metaspaceUsedKb: 48, classSpaceUsedKb: 24, currentClass: 'java/lang/System',
             classes: [R.classes[1], R.classes[2], R.classes[3]] },
-      heap: { used: 98304 }
+      heap: { used: 98304, tlab: { top: A(0x1040) }, upsert: [ Object.assign({}, B[5], { byStep: 54 }) ] }
     },
     {
-      scene: 'startup', phase: 'bootstrap', tag: 'verified', layer: 'jvms', focus: 'jvm',
+      scene: 'startup', phase: 'bootstrap', tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: { kind: 'cpp', cls: 'classFileParser.cpp', note: 'java.lang.String 的 ClassFile' },
       pc: { thread: 'launcher', klass: 'java/lang/String', method: null, bci: null, kind: 'vm', sym: 'ClassFileParser::run' },
       what: 'java.lang.String：' + cfile('java.lang.String').bytes + 'B、CP ' + (SRC['java.lang.String'] || { cp: [] }).cp.length + ' 项、this_class #' + cfile('java.lang.String').thisClass + ' super #' + cfile('java.lang.String').superClass + '、接口 ' + cfile('java.lang.String').interfacesCount + ' 个、字段 ' + cfile('java.lang.String').fieldsCount + ' 个、方法 ' + cfile('java.lang.String').methodsCount + ' 个。',
@@ -264,7 +278,7 @@
       heap: { used: 147456 }
     },
     {
-      scene: 'startup', phase: 'bootstrap', tag: 'verified', layer: 'jvms', focus: 'jvm',
+      scene: 'startup', phase: 'bootstrap', tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: { kind: 'cpp', cls: 'classFileParser.cpp', note: 'java.lang.Thread 的 ClassFile' },
       pc: { thread: 'launcher', klass: 'java/lang/Thread', method: null, bci: null, kind: 'vm', sym: 'ClassFileParser::run' },
       what: 'java.lang.Thread：' + cfile('java.lang.Thread').bytes + 'B、CP ' + (SRC['java.lang.Thread'] || { cp: [] }).cp.length + ' 项、字段 ' + cfile('java.lang.Thread').fieldsCount + ' 个、方法 ' + cfile('java.lang.Thread').methodsCount + ' 个，实现了 ' + cfile('java.lang.Thread').interfacesCount + ' 个接口（Runnable）。',
@@ -276,7 +290,7 @@
       heap: { used: 229376 }
     },
     {
-      scene: 'startup', phase: 'bootstrap', tag: 'verified', layer: 'jvms', focus: 'jvm',
+      scene: 'startup', phase: 'bootstrap', tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: { kind: 'cpp', cls: 'classFileParser.cpp', note: 'java.lang.System 的 ClassFile' },
       pc: { thread: 'launcher', klass: 'java/lang/System', method: null, bci: null, kind: 'vm', sym: 'ClassFileParser::run' },
       what: 'java.lang.System：' + cfile('java.lang.System').bytes + 'B、CP ' + (SRC['java.lang.System'] || { cp: [] }).cp.length + ' 项、字段 ' + cfile('java.lang.System').fieldsCount + ' 个、方法 ' + cfile('java.lang.System').methodsCount + ' 个；in/out/err 三个 static final 字段就在字段表最前三格。',
@@ -288,7 +302,7 @@
       heap: { used: 311296 }
     },
     {
-      scene: 'startup', phase: 'bootstrap', tag: 'verified', layer: 'jvms', focus: 'jvm',
+      scene: 'startup', phase: 'bootstrap', tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: { kind: 'cpp', cls: 'classFileParser.cpp', note: 'java.io.PrintStream 的 ClassFile' },
       pc: { thread: 'launcher', klass: 'java/io/PrintStream', method: null, bci: null, kind: 'vm', sym: 'ClassFileParser::run' },
       what: 'java.io.PrintStream：' + cfile('java.io.PrintStream').bytes + 'B、CP ' + (SRC['java.io.PrintStream'] || { cp: [] }).cp.length + ' 项、接口 ' + cfile('java.io.PrintStream').interfacesCount + ' 个、字段 ' + cfile('java.io.PrintStream').fieldsCount + ' 个、方法 ' + cfile('java.io.PrintStream').methodsCount + ' 个（println 有 10 个重载）。',
@@ -306,21 +320,22 @@
       pc: { thread: 'launcher', klass: null, method: 'bootstrap_classlist', bci: null, kind: 'vm', sym: 'SystemDictionary::define_instance_klass' },
       what: '已加载类 ' + 412 + ' 个：类名字符串进 Symbol 区（NMT ' + ((F.nmt && F.nmt.Symbol && F.nmt.Symbol.committedKb) || 1177) + 'KB，终值），interned 字符串进堆上的 StringTable（大小 ' + (F.flags && F.flags.StringTableSize) + '）。',
       why: 'SymbolTable 在 Metaspace 里、StringTable 在堆里，两件事经常被混为"常量池"：前者是类名/方法名的 char*，后者才是 String 对象。设计文档 §七 里那个 60013 是 Windows 侧的旧值，Linux 实测为 65536。',
-      next: '给 main 建它的 JavaThread —— 引导代码要有一条能跑 Java 方法的线程。',
+      next: '把 Java 层的 Thread 对象与已有主 JavaThread 关联。',
       cite: 'facts.flags.StringTableSize=65536；facts.nmt.Symbol / facts.nmt.Class（classes #930 是挂住时的终值）',
       phys: { upsert: [ { cat: 'Class (Metaspace)', reservedKb: (F.nmt && F.nmt.Class && F.nmt.Class.reservedKb) || 1048696, committedKb: 220, note: '类元数据随字典增长' } ] }
     },
     {
-      scene: 'startup', phase: 'bootstrap', tag: 'verified', layer: 'hotspot', focus: 'jvm',
-      src: { kind: 'cpp', cls: 'thread.cpp', note: 'Threads::create_vm → JavaThread("main")' },
-      pc: { thread: 'main', klass: null, method: null, bci: null, kind: 'vm', sym: 'JavaThread::JavaThread（primordial）' },
+      heap: { upsert: [Object.assign({}, B[2], { byStep: 60 })] },
+      scene: 'startup', phase: 'bootstrap', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
+      src: { kind: 'cpp', cls: 'thread.cpp', note: 'create_initial_thread' },
+      pc: { thread: 'main', klass: 'java/lang/Thread', method: null, bci: null, kind: 'vm', sym: 'create_initial_thread' },
       currentThread: 'main',
-      what: 'launcher 那条原生线程被套上 JavaThread 外壳，成为 main（threadNo #' + (ATI.threadNo || 1) + '）：os_prid ' + (ATI.nid || '0x16488') + '、JavaThread 地址 ' + (ATI.tid || '0x00007239b401b310') + '、栈 ' + (ATI.stackLo || '0x…300000') + '–' + (ATI.stackHi || '0x…400000') + '（' + (ATI.stackKb || 1024) + 'KB）。',
-      why: 'main 不是新起的线程：它是 primordial thread 换了身份。此刻起顶栏的 Java 口径（PC / 栈 / 局部表）才有东西可画，所以 currentThread 从 launcher 切到 main。',
-      next: 'System.<clinit>() 被 VM 直接调起 —— 第一条真正的 Java 指令。',
-      cite: 'facts.threads.atMain[0]（jcmd Thread.print）；facts.flags.ThreadStackSize=1024；JVMS §2.1',
-      threads: { upsert: [ { tid: 'main', name: 'main', kind: 'java', state: 'RUNNABLE', stackBase: 0x7239BB400000, stackKb: ATI.stackKb || 1024,
-                             pc: { thread: 'main', klass: null, method: null, bci: null, kind: 'vm', sym: 'JavaThread（primordial，刚套上外壳）' },
+      what: 'Java 层的 main Thread 对象关联到已有的 C++ JavaThread。线程栏把 launcher 的显示名称切换为 main。',
+      why: '这一步沿用执行 JavaMain 的系统线程和栈。Thread.print 记录的是后续快照，只用于核对线程属性。',
+      next: '展开查看 System 的类初始化和标准输出设置。',
+      cite: 'OpenJDK 17 · thread.cpp create_initial_thread · facts.threads.atMain[0]',
+      threads: { drop: ['launcher'], upsert: [ { tid: 'main', name: 'main', kind: 'java', state: 'RUNNABLE', stackBase: 0x7239BB400000, stackKb: ATI.stackKb || 1024,
+                             pc: { thread: 'main', klass: null, method: null, bci: null, kind: 'vm', sym: 'create_initial_thread' },
                              frames: [], nativeFrames: [ { sym: 'JNI_CreateJavaVM', lib: 'libjvm.so', off: 0x006a12f0 } ] }, R.threads[1], R.threads[2] ] },
       maps: { upsert: [MAIN_STACK], highlight: 'thread (anon)' },
       phys: { upsert: [ { cat: 'Thread', reservedKb: (F.nmt && F.nmt.Thread && F.nmt.Thread.reservedKb) || 21558, committedKb: 72, note: '每条线程一段栈：' + ((F.nmt && F.nmt.Thread && F.nmt.Thread.count) || 21) + ' 条为挂住时的终值' } ] }
@@ -393,31 +408,29 @@
       threads: { upsert: [ sysFrame(8, [ { val: 'null', sig: 'Ljava/io/PrintStream;' } ], '#387') ] },
       what: 'putstatic #387：栈上那一格 null 即将写进 System.out —— 也就是说 System.out 曾经真的是 null。此刻 #387 与 err 那一串（#384/#385/#386）都还是 unresolved：字段的解析正要由这条指令触发，而 err 的 putstatic 还在 bci 12。',
       why: '这一帧解释了为什么 println 的字节码要引 Fieldref 而不是内建"标准输出"：out 只是一个普通的静态字段，值靠 native 侧回填。栈深可反证：bci 4 之后为 0、bci 7 压 1 格、此刻 1 格（JVMS §2.11）。',
-      next: '<clinit> 继续走完 11/12/15（err 同理）；#387 与 #384 的 resolved 一起落在步 67。C++ 侧这时已经建好 PrintStream，准备调 setOut0。',
+      next: 'System 的类初始化结束后，查看 initPhase1 设置标准流。',
       cite: 'javap -c -p -l java.lang.System（8: putstatic #387 // Field out:Ljava/io/PrintStream;）；JVMS §5.4.3.2',
       mt: { currentClass: 'java/lang/System', classes: [{ name: 'java/lang/System', cp: cps('java.lang.System', 384, 387, 'unresolved') }] },
       heap: { used: 540672 }
     },
     {
+      mode: '合并说明',
       scene: 'startup', phase: 'bootstrap', tag: 'inferred', layer: 'hotspot', focus: 'jvm', mapsWindow: 'all',
-      src: { kind: 'os', cls: 'java/lang/System', note: '<clinit> 收尾 → setOut0 (native) → 第一个 PrintStream' },
-      pc: { thread: 'main', klass: 'java/lang/System', method: '<clinit>', bci: null, kind: 'native', sym: 'System::set_out0@libjvm.so' },
+      src: { kind: 'native', cls: 'java/lang/System', method: 'setOut0', note: 'System.initPhase1 → setOut0' },
+      pc: { thread: 'main', klass: 'java/lang/System', method: 'setOut0', bci: null, kind: 'native', sym: 'Java_java_lang_System_setOut0' },
       currentThread: 'main',
-      what: '<clinit> 的 11/12/15 把 err 也置 null 后 return；三次 putstatic 的解析结果（#640、#387、#384/#385/#386）在这一帧全部标成 resolved —— 这才是"解析发生在执行时"的完整账。C++ 侧 new PrintStream(FileDescriptor.out, autoFlush=true) 再调 setOut0，堆上出现第一个 PrintStream。',
-      why: 'setOut0 在方法表里是 ACC_PRIVATE STATIC NATIVE、code_length=0（sources.js 实测），所以这一帧没有字节码可指 —— 按规则 F1，末帧用 src.kind:\'os\' 收最后一条指令的效果。main 线程（tid #1）与 VM Thread 都就位，堆 used 落在 1048576B（实测 G1 Eden used）。堆上那个 240B 的 java.lang.Thread 只有尺寸（240B）是实测（facts.objSizes=240，jol 数出 22 个字段 + 132B 的 @Contended 空隙）；本帧画的那 27 行逐字段偏移是按 JDK 17 Thread.java 的声明序**推演**的，jol 那次采集因 `Error while accessing @Contended value` 没能吐出完整布局（facts._provenance.objSizes.out 的 Thread 段在仓库里就是截断的），所以它的 compressed klass 只能写"未采到"，标 inferred 不标实测。',
+      what: 'System 的类初始化先将标准流字段置空。随后 Java 层 initPhase1 创建 PrintStream，调用 native setOut0 安装 System.out。',
+      why: 'System.out 是 final 静态字段。JDK 通过本地方法设置它。图中的 Thread 字段偏移为示意，尺寸取自采样。',
       next: '阶段 runhello：AppClassLoader 去加载 Hello。',
-      cite: 'javap -p java.lang.System 的 setOut0（ACC_NATIVE）；facts.pools（G1 Eden usedB=1048576）；facts.threads.atMain；facts._provenance.objSizes.out（Thread 段截断 + @Contended 报错原文）',
-      threads: { drop: ['launcher'], upsert: [ Object.assign({}, R.threads[0], {
-        pc: { thread: 'main', klass: 'java/lang/System', method: '<clinit>', bci: 15, kind: 'java' } }) ] },
-      heap: { used: EDEN, tlab: { top: A(0x400) }, upsert: [ Object.assign({}, B[0], { byStep: 67 }),
+      cite: 'OpenJDK 17 · System.java initPhase1、System.c · facts.objSizes',
+      threads: { upsert: [Object.assign({}, R.threads[0], { pc: { thread: 'main', klass: 'java/lang/System', method: 'setOut0', kind: 'native', bci: null }, frames: [] })] },
+      heap: { used: EDEN, tlab: { top: A(0x1040) }, upsert: [ Object.assign({}, B[0], { byStep: 67 }),
         Object.assign({}, B[1], { byStep: 67 }),
-        threadObj240(A(0x2c0), { gen: 'old', name: 'main', tid: '1', byStep: 67, status: '1（RUNNABLE）',
+        threadObj240(JVM.oldAddr(0x2c0), { gen: 'old', name: 'main', tid: '1', byStep: 67, status: '1（RUNNABLE）',
           eetop: (ATI.tid || '0x…4a0210') + '（已回填）', target: 'null（main 没有 Runnable）' }), MAIN_STRING, B[4] ] },
       mt: { loadedCount: 929, metaspaceUsedKb: 700, classSpaceUsedKb: 64, currentClass: 'java/lang/System',
             classes: [{ name: 'java/lang/System', cp: cps('java.lang.System', 384, 387, 'resolved') }, R.classes[5]] },
-      evidence: { cmd: 'jcmd <pid> Thread.print', out: [
-        '"main" #1 prio=5 os_prio=0 tid=0x00007239b401b310 nid=0x16488 waiting on condition',
-        '   java.lang.Thread.State: TIMED_WAITING (sleeping)'] }
+      evidence: null
     }
   );
 

@@ -8,7 +8,7 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var H = JVM.HEAP;
 
   // cls(name, cpCount, flags, methods, extras) —— extras 里放 class 头的实测数字。
@@ -86,7 +86,7 @@
     }),
     // ── 113 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes', 1, 'public class Shapes'),
       pc: { thread: 'main', klass: 'Shapes', method: null, bci: null, kind: 'vm', sym: 'ClassFileParser::parse_constant_pool' },
       what: '`Shapes` 的常量池：表里 81 项、最大编号 #83 —— #36 与 #43 是空号，因为 #35（2.0d）和 #42（3.0d）是 Double，各占两格。',
@@ -109,7 +109,7 @@
     }),
     // ── 114 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes', 23, 'static void print', 'print'),
       pc: { thread: 'main', klass: 'Shapes', method: 'print', bci: null, kind: 'vm', sym: 'ClassFileParser::parse_method' },
       what: '方法表第 2 条 `print(LShapes$Shape;)V`：access_flags = ACC_STATIC（没有 ACC_FINAL），code_length 20、max_stack 4、max_locals 1，8 条指令。',
@@ -121,7 +121,7 @@
     }),
     // ── 115 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes', 26, 'Shape[] arr', 'main'),
       pc: { thread: 'main', klass: 'Shapes', method: 'main', bci: null, kind: 'vm', sym: 'ClassFileParser::parse_code' },
       what: '`main([Ljava/lang/String;)V`：code_length 63、max_stack 7、max_locals 6、36 条指令；LineNumberTable 只有三条锚：26→0、27→31、28→62；跳转目标 42→62、59→39。',
@@ -146,7 +146,7 @@
     }),
     // ── 117 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes$Shape', 5, 'abstract double area', 'area'),
       pc: { thread: 'main', klass: 'Shapes$Shape', method: 'area', bci: null, kind: 'vm', sym: 'ClassFileParser::parse_methods' },
       what: '★ 本阶段最重要的一格：`area()D` 的 access_flags = ACC_ABSTRACT，attribute_count 里没有 Code —— 没有 code_length、没有 max_stack、没有指令字节，方法表里连一个字节码都没有。',
@@ -154,11 +154,11 @@
       next: '同一个类的 describe() 是有 Code 的：10 字节、4 条指令。',
       cite: 'sources.js methods["area:()D"] = flags ACC_ABSTRACT / abstract=true / codeLength null / instrs 0；JVMS §4.6、§4.7.3（abstract 方法必须无 Code）',
       mt: { classes: [{ name: 'Shapes$Shape', methods: [
-        { name: 'area', desc: '()D', flags: 'ACC_ABSTRACT', codeLen: null, abstract: true, vtableIndex: null }] }] }
+        { name: 'area', desc: '()D', flags: 'ACC_ABSTRACT', codeLen: null, abstract: true, vtableSlot: null }] }] }
     }),
     // ── 118 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes$Shape', 6, 'String describe()', 'describe'),
       pc: { thread: 'main', klass: 'Shapes$Shape', method: 'describe', bci: null, kind: 'vm', sym: 'ClassFileParser::parse_code' },
       what: '`describe()Ljava/lang/String;`：flags 空（包私有、非 static、非 final → 可被覆写、要进 vtable），code_length 10、max_stack 1、4 条指令：`0 aload_0 / 1 invokevirtual #7 / 4 invokedynamic #13, 0 / 9 areturn`。',
@@ -173,7 +173,7 @@
     }),
     // ── 119 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes$Shape', 4, 'static abstract class Shape', '<init>'),
       pc: { thread: 'main', klass: 'Shapes$Shape', method: '<init>', bci: null, kind: 'vm', sym: 'ClassFileParser::parse_methods' },
       what: '第三条 `<init>()V`：flags 空（包私有构造器）、code_length 5、3 条指令（aload_0 / invokespecial #1 Object.<init> / return）。抽象类照样有构造器。',
@@ -196,7 +196,7 @@
     }),
     // ── 121 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes$Resolvable', 2, 'interface Resolvable', 'tag'),
       pc: { thread: 'main', klass: 'Shapes$Resolvable', method: 'tag', bci: null, kind: 'vm', sym: 'ClassFileParser::parse_methods' },
       what: '`tag()Ljava/lang/String;`：flags = ACC_PUBLIC|ACC_ABSTRACT，无 Code 属性。整个接口的常量池只有 13 项 —— 没有 Methodref、没有 Fieldref，只有 10 个 Utf8 加 **3 个 Class**（#1 自己、#3 java/lang/Object、#10 Shapes）。',
@@ -219,7 +219,7 @@
     }),
     // ── 123 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes$Circle', 10, 'double r'),
       pc: { thread: 'main', klass: 'Shapes$Circle', method: null, bci: null, kind: 'vm', sym: 'ClassFileParser::parse_fields' },
       what: '字段表 1 项：`r`，descriptor_index #12 = "D"，flags 空（包私有）。class 文件里到此为止没有偏移量 —— `r` 在对象里第几字节，class 文件根本没写。',
@@ -231,7 +231,7 @@
     }),
     // ── 124 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes$Circle', 11, 'Circle(double r)', '<init>'),
       pc: { thread: 'main', klass: 'Shapes$Circle', method: '<init>', bci: null, kind: 'vm', sym: 'ClassFileParser::parse_code' },
       what: '`<init>(D)V`：flags 空、code_length 10、max_stack 3、max_locals 3，6 条指令：`0 aload_0 / 1 invokespecial #1 / 4 aload_0 / 5 dload_1 / 6 putfield #7 / 9 return`。',
@@ -243,7 +243,7 @@
     }),
     // ── 125 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes$Circle', 12, 'double area()', 'area'),
       pc: { thread: 'main', klass: 'Shapes$Circle', method: 'area', bci: null, kind: 'vm', sym: 'ClassFileParser::parse_code' },
       what: '`area()D`：flags 空 —— 没有 ACC_ABSTRACT、没有 ACC_FINAL，code_length 14、max_stack 4、8 条指令，第一条是 `0: ldc2_w #13 // double 3.14159d`（3 字节，所以下一条在 bci 3）。',
@@ -255,7 +255,7 @@
     }),
     // ── 126 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes$Circle', 13, 'public String tag', 'tag'),
       pc: { thread: 'main', klass: 'Shapes$Circle', method: 'tag', bci: null, kind: 'vm', sym: 'ClassFileParser::parse_code' },
       what: '`tag()Ljava/lang/String;`：flags = ACC_PUBLIC（源码里显式写了 public），code_length 3、只有两条：`0: ldc #15 // String circle` / `2: areturn`。',
@@ -283,7 +283,7 @@
     }),
     // ── 128 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes$Square', 20, 'public String tag'),
       pc: { thread: 'main', klass: 'Shapes$Square', method: 'tag', bci: null, kind: 'vm', sym: 'ClassFileParser::parse_code' },
       what: 'Square 的常量池 29 项、无空号（它没有 long/double 常量）；`tag()` 压的是 `#13 // String square`，而 Circle 压在 #15 —— 同一个方法名、同一个签名，字面量所在的下标两边不一样。',
@@ -294,7 +294,7 @@
     }),
     // ── 129 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes', 1, 'public class Shapes'),
       pc: { thread: 'main', klass: 'Shapes', method: null, bci: null, kind: 'vm', sym: 'ClassFileParser::parse_attributes' },
       what: '类级属性：`Shapes` 有 NestMembers（#63 → Shapes$Resolvable 等四个成员）、InnerClasses（#75 Shape / #76 Circle / #77 Square / #78 Resolvable）；四个成员类各自有 NestHost #27 → Shapes。',
@@ -306,7 +306,7 @@
     }),
     // ── 130 ────────────────────────────────────────────────────────────────
     f('shapes', 's2-load', {
-      tag: 'verified', layer: 'jvms', focus: 'jvm',
+      tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: J('Shapes', 1, 'public class Shapes'),
       pc: { thread: 'main', klass: 'Shapes', method: null, bci: null, kind: 'vm', sym: 'SystemDictionary::define_instance_class' },
       what: '五个类的账收口：字节 1382 + 857 + 470 + 460 + 216 = 3385；指令数 47 / 7 / 16 / 14 / 0（接口方法无 Code）；抽象方法 2 个（Shape.area、Resolvable.tag），构造器 4 个，字段 2 个（都是 double）。',

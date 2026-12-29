@@ -16,6 +16,11 @@
     return Math.min(max, Math.max(0, n | 0));
   }
 
+  var motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  P.animate = function (state, prev) {
+    return !motion.matches && P.speed < 4 && !!prev && prev.scene === state.scene && prev.no + 1 === state.no;
+  };
+
   function render(no) {
     if (!JVM.STEPS.length) return;
     no = clamp(no);
@@ -23,13 +28,16 @@
     var state = JVM.buildState(JVM.STEPS, no);
     P.no = no;
     JVM.state = state;
+    document.getElementById('app').classList.toggle('instant', !P.animate(state, prev));
+    document.getElementById('step-link').value = location.href;
 
+    JVM.ui.tabs.select(state, prev);
     if (JVM.ui.statusbar) JVM.ui.statusbar.render(state, prev);
     if (JVM.ui.code) JVM.ui.code.render(state, prev);
     ['phys', 'maps', 'jvm', 'term'].forEach(function (k) {
       if (JVM.ui[k] && JVM.ui[k].render) JVM.ui[k].render(state, prev);
     });
-    if (JVM.ui.tabs) JVM.ui.tabs.render(state, prev);
+    JVM.ui.tabs.finish(state);
     P.last = state;
     paintControls(state);
   }
@@ -42,15 +50,22 @@
 
   function tick() {
     if (!P.playing) return;
-    if (P.no >= JVM.STEPS.length - 1) { stop(); paintControls(); return; }
+    if (atEnd()) { stop(); paintControls(); return; }
     var next = P.no + 1;
-    if (JVM.STEPS[next].scene !== JVM.STEPS[P.no].scene) { stop(); paintControls(); return; }
     P.goto(next, true);
+    if (atEnd()) { stop(); paintControls(); return; }
     P.timer = setTimeout(tick, TICK_MS / P.speed);
+  }
+
+  function atEnd() {
+    var next = JVM.STEPS[P.no + 1];
+    return !next || next.scene !== JVM.STEPS[P.no].scene;
   }
 
   function play() {
     if (P.playing) return;
+    if (JVM.ui.term.drawer) JVM.ui.term.toggle();
+    if (atEnd()) P.gotoScene(JVM.STEPS[P.no].scene);
     P.playing = true;
     P.timer = setTimeout(tick, TICK_MS / P.speed);
     paintControls();
@@ -69,7 +84,8 @@
     var last = JVM.STEPS.length - 1;
     e.prev.disabled = P.no <= 0;
     e.next.disabled = P.no >= last;
-    e.play.disabled = P.playing || P.no >= last;
+    e.play.disabled = P.playing;
+    e.play.textContent = atEnd() ? '↺ 重播场景' : '▶ 自动执行';
     e.pause.disabled = !P.playing;
     e.count.textContent = '步 ' + P.no + ' / ' + last;
     e.bar.style.width = (last > 0 ? (P.no / last) * 100 : 0) + '%';
@@ -80,8 +96,12 @@
       e.scene.value = state.scene || '';
     }
     e.follow.textContent = '自动跟随 ' + (JVM.ui.tabs.follow ? '●' : '○') + (JVM.ui.tabs.hold > 0 ? '（' + JVM.ui.tabs.hold + '）' : '');
+    e.follow.setAttribute('aria-pressed', String(JVM.ui.tabs.follow));
     e.follow.className = 'seg' + (JVM.ui.tabs.follow ? ' on' : '');
   }
+
+  P.paintControls = paintControls;
+  P.pause = function () { stop(); paintControls(); };
 
   function mountControls(host) {
     host.innerHTML = '';
@@ -89,18 +109,20 @@
     var bNext = el('button', 'btn pri', '下一步 ▶');
     var bPlay = el('button', 'btn pri', '▶▶ 自动执行');
     var bPause = el('button', 'btn warn', '⏸ 暂停执行');
-    var bSpeed = el('span', 'seg', '速度 1×');
+    var bSpeed = el('button', 'seg', '速度 1×');
     var eScene = el('select', 'seg');
     var ePhase = el('span', 'seg', '阶段 -');
     var eCount = el('span', 'seg', '步 0 / 0');
-    var eFollow = el('span', 'seg', '自动跟随 ●');
+    var eFollow = el('button', 'seg', '自动跟随 ●');
     var eJump = el('select', 'seg');
+    eScene.setAttribute('aria-label', '场景');
+    eJump.setAttribute('aria-label', '跳到步号');
     var bEv = el('button', 'btn', '取证 E');
     var bar = el('span');
     bar.id = 'prog';
     bar.appendChild(el('i'));
 
-    [bPrev, bNext, bPlay, bPause, bEv].forEach(function (x) { x.type = 'button'; });
+    [bPrev, bNext, bPlay, bPause, bEv, bSpeed, eFollow].forEach(function (x) { x.type = 'button'; });
     bPrev.addEventListener('click', function () { stop(); P.goto(P.no - 1); });
     bNext.addEventListener('click', function () { stop(); P.goto(P.no + 1); });
     bPlay.addEventListener('click', play);
@@ -109,6 +131,10 @@
     bSpeed.addEventListener('click', function () {
       var i = SPEEDS.indexOf(P.speed);
       P.speed = SPEEDS[(i + 1) % SPEEDS.length];
+      if (P.speed === 4) {
+        document.getElementById('app').classList.add('instant');
+        JVM.ui.term.render(JVM.state, null);
+      }
       bSpeed.textContent = '速度 ' + P.speed + '×';
       if (P.playing) { clearTimeout(P.timer); P.timer = setTimeout(tick, TICK_MS / P.speed); }
     });
@@ -177,6 +203,14 @@
 
   P.boot = function () {
     JVM.assignNos();
+    var link = document.getElementById('step-link');
+    document.getElementById('copy-link').addEventListener('click', async function () {
+      link.select();
+      try {
+        await navigator.clipboard.writeText(link.value);
+        this.textContent = '已复制';
+      } catch (_) { this.textContent = '已选中，请手动复制'; }
+    });
     JVM.ui.code.mount({ code: document.getElementById('code'), note: document.getElementById('note') });
     JVM.ui.tabs.mount({ viewTabs: document.getElementById('view-tabs'), view: document.getElementById('view'),
                         sceneTabs: document.getElementById('scene-tabs'), codeTabs: document.getElementById('phase-tabs'),
@@ -187,6 +221,8 @@
     document.addEventListener('keydown', function (ev) {
       if (ev.target && /INPUT|SELECT|TEXTAREA/.test(ev.target.tagName)) return;
       var k = ev.key;
+      if ((k === ' ' || k === 'Enter') && ev.target.closest('button, summary, a')) return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (k === 'ArrowRight') { stop(); P.goto(P.no + 1); }
       else if (k === 'ArrowLeft') { stop(); P.goto(P.no - 1); }
       else if (k === ' ') { ev.preventDefault(); P.playing ? (stop(), paintControls()) : play(); }
@@ -200,6 +236,12 @@
       ev.preventDefault();
     });
 
+    motion.addEventListener('change', function () {
+      if (motion.matches) {
+        document.getElementById('app').classList.add('instant');
+        JVM.ui.term.render(JVM.state, null);
+      }
+    });
     window.addEventListener('hashchange', function () {
       if (suppressHash) return;
       var n = hashNo();

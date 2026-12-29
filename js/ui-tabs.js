@@ -24,7 +24,7 @@
   JVM.VIEWS = VIEWS;
   JVM.ui = JVM.ui || {};
   JVM.ui.tabs = {
-    current: 'jvm', follow: true, hold: 0, unread: {}, views: {}, els: null, activePhase: null, activeScene: null,
+    current: null, follow: true, hold: 0, unread: {}, views: {}, els: null, activePhase: null, activeScene: null,
 
     mount: function (els) {
       this.els = els;
@@ -39,36 +39,60 @@
         if (mod && mod.mount) mod.mount(box);
         else box.innerHTML = '<div class="todo">面板 ' + v.label + ' 尚未实现（见实现计划 T5–T7）</div>';
 
-        var t = el('div', 'tab', v.label);
+        var t = el('button', 'tab', v.label);
+        t.type = 'button';
+        t.setAttribute('aria-controls', box.id);
         t.setAttribute('data-view', v.id);
         t.addEventListener('click', function () {
+          if (JVM.ui.term.drawer) JVM.ui.term.toggle();
+          self.hold = self.follow ? HOLD_FRAMES : 0;
           self.show(v.id);
-          self.hold = HOLD_FRAMES;
-          delete self.unread[v.id];
-          self.paintTabs();
         });
         els.viewTabs.appendChild(t);
       });
 
       (JVM.SCENES || []).forEach(function (sc) {
-        var t = el('div', 'tab scene', sc.label);
+        var t = el('button', 'tab scene', sc.label);
         t.setAttribute('data-scene', sc.key);
         t.addEventListener('click', function () { JVM.player.gotoScene(sc.key); });
         els.sceneTabs.appendChild(t);
       });
 
+      document.getElementById('columns').appendChild(JVM.ui.code.switchEl);
+      if (window.ResizeObserver) {
+        this.observer = new ResizeObserver(function () { self.centerPhase(); });
+        this.observer.observe(els.codeTabs);
+      }
       this.paintTabs();
     },
 
-    show: function (id) {
+    centerPhase: function () {
+      var host = this.els.codeTabs, active = host.querySelector('.on');
+      if (!active) return;
+      var b = host.getBoundingClientRect(), a = active.getBoundingClientRect();
+      if (a.left < b.left || a.right > b.right)
+        host.scrollLeft += a.left - b.left - (host.clientWidth - a.width) / 2;
+    },
+
+    display: function (id) {
       this.current = id;
-      for (var k in this.views) this.views[k].style.display = (k === id) ? '' : 'none';
+      delete this.unread[id];
+      for (var k in this.views) this.views[k].style.display = k === id ? '' : 'none';
+    },
+
+    show: function (id) {
+      this.display(id);
       this.paintTabs();
-      // 切 Tab 当帧就把详情栏换成这一栏的说明，否则要点一下下一步才更新。
       if (JVM.state) {
-        var mod = JVM.ui[id];
-        if (this.els && this.els.legend) this.els.legend.innerHTML = (mod && mod.legend) ? mod.legend(JVM.state) : '';
+        if (id === 'maps') JVM.ui.maps.redraw();
+        this.finish(JVM.state);
+        JVM.player.paintControls();
       }
+    },
+
+    finish: function (state) {
+      var mod = JVM.ui[this.current];
+      this.els.legend.innerHTML = mod && mod.legend ? mod.legend(state) : '';
     },
 
     paintTabs: function () {
@@ -76,26 +100,31 @@
       if (!this.els) return;
       [].forEach.call(this.els.viewTabs.children, function (t) {
         var id = t.getAttribute('data-view');
+        t.setAttribute('aria-pressed', String(id === self.current));
         t.className = 'tab' + (id === self.current ? ' on' : '') + (self.unread[id] ? ' unread' : '');
       });
       [].forEach.call(this.els.sceneTabs.children, function (t) {
+        t.setAttribute('aria-pressed', String(t.dataset.scene === self.activeScene));
         t.className = 'tab scene' + (t.getAttribute('data-scene') === self.activeScene ? ' on' : '');
       });
       var host = this.els.codeTabs;
+      if (host.dataset.phase === self.activePhase) return;
+      host.dataset.phase = self.activePhase || '';
       while (host.firstChild) host.removeChild(host.firstChild);
       var phases = JVM.scenePhases(self.activeScene);
       phases.forEach(function (p) {
         var r = JVM.phaseRange(p.key) || { from: -1, to: -1 };
-        var t = el('div', 'tab' + (p.key === self.activePhase ? ' on' : ''),
+        var t = el('button', 'tab' + (p.key === self.activePhase ? ' on' : ''),
           p.label + ' <em>' + (r.to - r.from + 1) + '/' + p.target + '</em>');
         t.addEventListener('click', function () {
           var a = JVM.anchorOf(p.key);
           if (a) JVM.player.goto(a.no);
         });
+        t.type = 'button';
+        t.setAttribute('aria-pressed', String(p.key === self.activePhase));
         host.appendChild(t);
       });
-      // 列显隐开关放在阶段条右端（spec:ui §4.2）：控件本身由 ui-code 建，这里只负责挂。
-      if (JVM.ui.code && JVM.ui.code.switchEl) host.appendChild(JVM.ui.code.switchEl);
+      this.centerPhase();
     },
 
     // 帧没写 focus 时的兜底（spec:ui §5.5）；s3-inter 锁在 jvm，跟随不抢。
@@ -109,24 +138,21 @@
       return null;
     },
 
-    render: function (state, prev) {
-      var target = state.focus || this.fallback(state);
-      var marked = false;
-      if (this.follow) {
-        if (this.hold > 0) this.hold--;
-        else if (target && target !== this.current && this.views[target]) this.show(target);
-      } else if (target && target !== this.current && !this.unread[target]) {
-        this.unread[target] = true;
-        marked = true;
-      }
+    select: function (state, prev) {
+      var target = state.focus || this.fallback(state) || this.current || 'jvm';
       var dirty = this.activePhase !== state.phase || this.activeScene !== state.scene;
-      // 未读点是这一帧刚打上的，也得立刻画出来 —— 只在 dirty 时重绘会让 ● 晚好几帧才出现。
-      if (dirty || marked) {
-        if (dirty) { this.activePhase = state.phase; this.activeScene = state.scene; }
-        this.paintTabs();
+      this.activePhase = state.phase;
+      this.activeScene = state.scene;
+      if (!this.current || (this.follow && !this.hold && !JVM.ui.term.drawer)) {
+        if (target !== this.current) { this.display(target); dirty = true; }
+      } else {
+        if (this.hold && !JVM.ui.term.drawer && prev && state.no !== prev.no) this.hold--;
+        if (target !== this.current && !this.unread[target]) {
+          this.unread[target] = true;
+          dirty = true;
+        }
       }
-      var mod = JVM.ui[this.current];
-      this.els.legend.innerHTML = (mod && mod.legend) ? mod.legend(state) : '';
+      if (dirty) this.paintTabs();
     },
 
     setFollow: function (on) {

@@ -47,3 +47,7 @@
 .ev-row .t { color: #c9d5e0; }
 .ev-none { color: #6d7a8c; font-style: italic; padding: 2px 0; }
 .ev-tag { color: #4d5763; margin-top: 4px; border-top: 1px dotted #1b2027; padding-top: 2px; }
+.term-head { flex-wrap: wrap; }
+.term-head .term-meta { color: var(--fg-1); }
+.term-wrap { flex: none; }
+.evidence { flex: none; }

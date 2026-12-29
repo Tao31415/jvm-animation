@@ -6,11 +6,16 @@
 @keyframes grow { from { height: 0; opacity: .3; } to { opacity: 1; } }
 @keyframes fadebar { 0% { background: var(--hl-bg); } 100% { background: none; } }
 @keyframes push { from { transform: translateY(6px); opacity: .2; } to { transform: none; opacity: 1; } }
-@keyframes pop { from { transform: translateY(-6px); opacity: .2; } to { transform: none; opacity: 1; } }
+@keyframes pop { to { transform: translateY(-8px); opacity: 0; } }
 
 .wrote { animation: pulse 500ms 1; }
 .grows { animation: grow 260ms ease-out 1; }
 
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: 0ms !important; transition-duration: 0ms !important; }
+}
+#app.instant * { transition: none !important; animation: none !important; }
+#app.instant .orow.pop { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .orow.pop { display: none; }
 }

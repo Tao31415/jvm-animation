@@ -2,29 +2,33 @@
 
 纯 HTML + CSS + 原生 JS，**零依赖、零构建、零后端**。
 
-**Windows 直接双击 `index.html` 就能跑**（数据全部烘成 `.js`，`file://` 下不需要 `fetch`）。
+桌面浏览器直接打开 `index.html`。数据随本地脚本加载，支持 `file://` 离线使用。
 
 跟着字节码走一遍 HotSpot 跑四个 Java 程序的过程：JVM 从零启动并打印 `Hello, world`、类继承与多态的动态分派、两条线程交错跑临界区、跨 JNI 边界调进 `.so`。
+
+桌面端维护文档 · [审查报告与截图](docs/jvm-desktop-review.md) · [分步修复方案与验收标准](docs/jvm-desktop-fix-plan.md)
 
 ## 怎么用
 
 | 操作 | 说明 |
 |------|------|
 | `◀ 上一步` / `下一步 ▶` | 一帧一步。倒放无撤销栈，一律从本阶段锚点重放 |
-| `▶▶ 自动执行` / `⏸ 暂停执行` | 默认 `1×` = 700ms/帧 |
+| `▶ 自动执行` / `⏸ 暂停执行` | 默认 `1×` = 700ms/帧，到达场景末尾自动暂停，可重播本场景 |
 | `←` / `→` | 上一步 / 下一步 |
 | `空格` | 播放 / 暂停 |
 | `Home` / `End` | 首帧 / 末帧 |
 | `1`–`4` | 跳到四个场景的锚点 |
 | `[` / `]` | 本场景内跳上/下一阶段锚点 |
-| `E` | 开关「取证抽屉」（本帧事实出自哪条真实命令） |
+| `E` | 暂停并打开控制台取证，再按一次返回此前视图 |
+| 自动跟随 | 点面板可停留 8 步。关闭跟随后固定当前面板，其他面板有更新时显示未读点 |
+| 原理与出处 | 展开说明，查看本步依据及其适用范围 |
 | URL `#step=N` | 直接定位到第 N 帧，可分享 |
 
 ## 三个必须先看懂的约定
 
-1. **右栏显示的内存是"这一步执行之前"的布局。** 左栏高亮的是**即将执行**的那条指令，它的副作用打在**下一帧**。顶栏最右侧 `● 本帧内存 = 第 N 步执行之前` 常驻提醒这件事，NOTE 区第三行 `↦ 下一步` 会预告即将发生什么。
-2. **左栏双列的同步关系来自 `javap -l` 的 `LineNumberTable`**，不是人眼对齐。Java 行 ↔ 字节码 bci 的对应烘在 `js/data/sources.js` 里，渲染层只查表。
-3. **每个数字要么实测、要么显式标 `inferred`。** 顶栏 `依据` chip 三态：`实测` / `⚠ 推演值` / `⚠ 演示时序`（后者只出现在 S3 的交错帧 —— 交错顺序是编排的，真实调度不保证此序）。
+1. **字节码帧显示执行前的状态**，高亮指令的效果在后继帧出现。回看、绑定预览、合并说明和机制演示单独标记。例如第 101 步仍未取得锁，第 103 步仍持锁。
+2. **源码与字节码通过 LineNumberTable 对应**。库方法只展示已采集的部分。没有对应源码的调用关系用函数符号说明。
+3. **实测、推演和演示时序各有范围**。javap 证明指令与偏移，运行时状态按示例推演。堆地址采用统一示意偏移，首个区域用于年轻代分配，第二个区域放置标为老年代的对象。虚表以方法名标识示意槽。
 
 ## 四个场景 · 18 个阶段 · 352 帧
 
@@ -44,14 +48,14 @@
 | | `s3-start` `start0` 到 `clone` | 212–233 | 22 |
 | | `s3-inter` 两线程交错 | 234–265 | 32 |
 | | `s3-join` `join` 与唤醒 | 266–275 | 10 |
-| | `s3-safep` GC 安全点 | 276–279 | 4 |
+| | `s3-safep` 安全点根扫描 | 276–279 | 4 |
 | ④JNI | `s4-load` `dlopen` | 280–297 | 18 |
 | | `s4-bind` 名字捆绑 | 298–311 | 14 |
 | | `s4-call` 跨 JNI 边界 | 312–327 | 16 |
 | | `s4-env` `JNIEnv` 函数表 | 328–341 | 14 |
 | | `s4-return` 返回值回 Java | 342–351 | 10 |
 
-可信度分布（帧的 `tag` 字段，三值合计恰为 352）：`verified` 194 / `inferred` 126 / `demo` 32。32 个 `demo` 帧全在 `s3-inter`（步 234–265），**V11 有断言**"demo 帧出现在 s3-inter 之外即失败"。
+帧表含 126 个 `verified`、194 个 `inferred` 和 32 个 `demo`。演示时序集中在第 234–265 步，实际调度可能不同。
 
 四个场景终点帧的控制台文本，逐条对得上真跑的 stdout：
 
@@ -60,42 +64,30 @@
 | 109 | `Hello` | `Hello, world` | `facts.run.hello.stdout` |
 | 197 | `Shapes` | `shape:circle 12.56636` + `shape:square 9.0`（两行） | `facts.run.shapes.lines` |
 | 279 | `Multi` | `6` —— 跑三遍输出完全一致才烘（`facts.run.multi.runs` = 3、`identical` = true） | `facts.run.multi.stdout` |
-| 351 | `JniDemo` | `HELLO FROM JNI` + `42` | `facts.so.loadLibraryRun.stdoutTrimmed` |
+| 351 | `JniDemo` | `HELLO FROM JNI / 42` | `facts.so.loadLibraryRun.stdoutTrimmed` |
 
-四次跑的退出码都是 0（`facts.run.*.exit` 与 `facts.so.loadLibraryRun.exitCode`）。但**控制台的退出码 chip 只在步 351 这一帧出现**：全帧表只有 `js/steps/342-s4-return.js` 写过 `term.exit`，`ui-term.js` 的兜底也只在末帧取 `facts.so.loadLibraryRun.exitCode`，其余 351 帧显示"进程还在跑"。同理 `term.errs`（stderr 红字）0 帧使用 —— 实测那次 `stderr` 是空串。
+四个示例的实跑退出码均为 0。第 109、351 步展示进程退出，第 197、279 步只标示演示结束。退出码不能证明 JNI_OnUnload 执行。
 
 ## 目录
 
-```
-index.html          三栏骨架 + 33 个 <script src>（顺序即依赖顺序）
-java/               ★ 5 个源文件：Hello / Shapes / Multi / JniDemo 四个被测程序 + jni/jnidemo.c（37 行）
-                     —— 全项目唯一真值源，定稿后冻结
-css/                9 个文件：theme.css / layout.css / anim.css + 6 个 panel-*.css（statusbar/code/phys/maps/jvm/term）
-js/merge.js         帧 → 全量 State（唯一的"逻辑"，查表 + if/switch）—— 390 行
-js/player.js        步号 / 播放 / 速度 / hash / 键盘 / 场景跳转 —— 219 行
-js/verify.js        352 帧的 12 组不变量断言（含 V4 的 JVMS 栈模拟器）—— 1218 行
-js/ui-tabs.js       两级 Tab（场景条 + 阶段条）与右栏视图 Tab、自动跟随 —— 141 行
-js/ui-*.js          七个 ui 文件 = 六个面板（statusbar / code / phys / maps / jvm / term）+ 上面那个 tabs
-js/data/            5 个文件：
-  scenes.js         4 场景 + 18 阶段边界（Tab2 的地址空间底图也在这里，只画教学子集）
-  phases.js         阶段表
-  statusline.js     顶栏两套 chip（Java 口径 / native 口径）
-  sources.js        ★ 生成物：源码行 + 字节码 + 常量池 + LineNumberTable + LocalVariableTable
-  facts.js          ★ 生成物：/proc/maps、NMT、jcmd、jol 对象尺寸、jni.h 函数表、ELF 段与符号
-js/steps/           18 个帧表文件（每阶段一个，文件名前缀 = 起始步号），只做 JVM.STEPS.push(...)
-tools/              6 个脚本：check.mjs / check-cites.mjs / extract-javap.mjs / extract-facts.mjs /
-                     extract-jni.mjs / facts-util.mjs；另有 .javap-raw/ 是 javap 原始输出的缓存目录
-test/               merge.test.mjs —— 合并引擎单测，22 个用例
-```
+| 位置 | 作用 |
+|---|---|
+| `index.html`、`css/` | 离线入口与桌面样式 |
+| `java/` | 四个 Java 示例及 JNI 库的 C 源码 |
+| `js/data/` | 采样与字节码生成物、场景、阶段及状态栏 |
+| `js/steps/` | 18 个阶段的锚点与增量帧，文件前缀为起始步号 |
+| `js/merge.js`、`js/verify.js` | 状态重建与 12 组不变量 |
+| `js/player.js`、`js/ui-*.js` | 导航、播放、面板与动画 |
+| `tools/`、`test/` | 数据采集、离线检查、浏览器回归与单测 |
 
 ## 重新生成数据（改过 `java/` 或换 JDK 之后必须重跑）
 
-下面这些命令都从**仓库根目录**跑（本节三条 + 下一节四条）：
+下面这些命令都从**项目根目录**跑，本地输出限于当前项目。采样机 Java 源码目录可独立用 `JVM_JAVA_SRC_WSL` 指定，默认沿用原 WSL 路径：
 
 ```
-node jvm-animation/tools/extract-javap.mjs   # → js/data/sources.js
-node jvm-animation/tools/extract-facts.mjs   # → js/data/facts.js（除 so / jniTable 之外的键）
-node jvm-animation/tools/extract-jni.mjs     # → gcc 编 libjnidemo.so + readelf/nm/jni.h，并入 facts.js 的 so / jniTable
+node tools/extract-javap.mjs   # → js/data/sources.js
+node tools/extract-facts.mjs   # → js/data/facts.js（除 so / jniTable 之外的键）
+node tools/extract-jni.mjs     # → gcc 编 libjnidemo.so + readelf/nm/jni.h，并入 facts.js 的 so / jniTable
 ```
 
 三条默认口径（**不是"只跑本机 JDK"**）：
@@ -110,33 +102,43 @@ node jvm-animation/tools/extract-jni.mjs     # → gcc 编 libjnidemo.so + reade
 
 ## 自检
 
+从包含 `index.html` 的项目目录执行。帧检查按 HTML 中声明的脚本顺序加载，DOM 相关脚本在 Node 中仅检查语法。
+
+```sh
+node --test test/merge.test.mjs test/frame-invariants.test.mjs
+node tools/check.mjs
+node tools/check-cites.mjs
 ```
-node jvm-animation/tools/check.mjs               # 在 Node 里跑浏览器同一份断言，无需 DOM
-node jvm-animation/tools/check-cites.mjs         # 规范章节号体检：节号不存在、或编号对但语境用错（§5.4.3.x 那类）
-node jvm-animation/tools/check-cites.mjs --docs  # 同上，再把三份 jvm-animation 设计/UI/实现文档一起查
-node --test jvm-animation/test/merge.test.mjs    # 合并引擎单测
+
+- V2、V3 和 V4 校验字节码、源行、连续性、栈深与局部槽。Hello 还校验 writeln 的持锁区间。
+- V9 检查对象大小、堆边界、不重叠、G1 分区和 TLAB。V11 核对接收者、分派目标与四个示例的最终输出。
+- 章节检查能发现不存在的节号。引用是否准确仍需对照原文。`--docs` 仅适用于同时保留上级仓库原设计文档的工作树。
+
+### 浏览器回归
+
+Playwright 仅用于开发验证。可在独立目录安装并指定 Node 模块路径。以下命令适用于 macOS 与 Linux。
+
+```sh
+PW_DIR="$(mktemp -d)"
+npm install --prefix "$PW_DIR" playwright
+"$PW_DIR/node_modules/.bin/playwright" install chromium
+export NODE_PATH="$PW_DIR/node_modules"
+node tools/check-desktop.mjs
 ```
 
-四条都是本轮在 Windows（Git Bash）实测过的，全部 `exit 0`：
+默认使用 Chromium，按 `file://` 加载全部步号，再检查 9 个视口和交互。最小桌面视口为 900 × 500。布局检查逐步核对 Java 和字节码高亮行是否被固定标题遮挡，交互检查覆盖小屏放大、桌面缩小和手动滚动后的窗口调整。
 
-| 命令 | 关键输出 | 退出码 |
-|---|---|---|
-| `check.mjs` | `JVM verify: 352 帧 · 12 项断言 · 0 项失败`；末行 `（按 index.html 顺序求值 25 个脚本，跳过需 DOM 的 8 个只做语法解析，缺失 0 个）`。括号里的毫秒数只反映机器负载（多轮实测 246–298ms），不参与断言 | 0 |
-| `check-cites.mjs` | `章节号体检：402 处外部规范引用 · 0 处节号不存在`（范围 = `js/**` + 本 README） | 0 |
-| `check-cites.mjs --docs` | `章节号体检：427 处外部规范引用 · 0 处节号不存在`（多出的 25 处来自三份 specs） | 0 |
-| `node --test …/merge.test.mjs` | `tests 22 / pass 22 / fail 0` | 0 |
+传入 `247` 可单独核对一个链接，`--links`、`--layout`、`--flows` 分别运行链接、布局和交互检查。失败详情和前 8 张截图保存在 `output/playwright/`，可用 `JVM_REPORT` 指定目录。
 
-**单测命令必须写全文件名**：`node --test jvm-animation/test/`（传目录）在 Windows 上会把目录本身当成一条用例、报 `fail 1`。`check-cites.mjs` 按"最近的前置书名标记"判断节号归属，同一句里同时出现 JNI 与 JVMS 会算错，写引用时一句只谈一本书。
+要测 HTTP，在本目录启动 `python3 -m http.server 8080 --bind 127.0.0.1`，在另一终端设置同一 `NODE_PATH` 并运行下列命令。Firefox 和 WebKit 需用上面的 Playwright CLI 另外安装各自引擎。
 
-12 组断言里值得知道的几条：
+```sh
+JVM_URL=http://127.0.0.1:8080/index.html node tools/check-desktop.mjs
+JVM_URL=http://127.0.0.1:8080/index.html JVM_BROWSER=firefox node tools/check-desktop.mjs
+JVM_URL=http://127.0.0.1:8080/index.html JVM_BROWSER=webkit node tools/check-desktop.mjs
+```
 
-- **V3** 逐帧查 `pc.bci` 序列是否等于 `javap` 的真实指令顺序（跳转帧须命中 `jumpTargets`）。配套的 **V3b** 不看 `src.kind`：只要帧写了 Java 口径的 bci，就回查实测指令表 —— 本轮真验 **136 个 (类::方法::bci) 点位 / 0 逃逸**，且 `js/verify.js` 里有一道"点位只许 ≥ 136"的**地板断言**，覆盖率掉了直接红
-- **V4** 用 JVMS §2.11 的栈规则**离线复算**每条指令前后的操作数栈深度与局部槽位，和帧里手写的值比对；它自带一组**不读任何数据文件的自证**（故意造"多一格 / 少一格 / `ladd` 后没减"三类错栈，确认断言真的会红）。本轮**真反算 141 帧 / 跳过 0 帧**，同样带"≥ 141"的地板断言
-- **V5** 查帧里引用的 `#N` 是否真是该类常量池的一项、且 kind 与指令匹配
-- **V6** 把 `maps` 面板画的每一段回查 `facts.proc.maps` 的实测行（Tab2 只画教学子集，见下）
-- **V8** 线程三件套 1:1:1（每条 Java 线程恰有一个栈基址、一摞帧、一个 PC；`NATIVE` 态的线程 PC 必须是 native 帧且 Java 栈冻结）
-- **V9** 352 帧逐帧把堆对象的字节区间两两求交，本轮 **0 对重叠**
-- **V11** 值级抽查（本轮 16 条）：`Hello.class` 422B / CP 28 项 / major 61、堆 64MB / region 1MB、两次 `invokevirtual` 目标不同但 vtable 槽位相同、`w1`/`w2` 栈基址不同且等于 `facts.threads` 实测、`GetStringUTFChars` 表索引 == `jni.h` 数出来的 169、`demo` 帧只许出现在 `s3-inter`、四个场景末帧的控制台文本
+传入 `JVM_SHOTS=docs/assets` 可另存第 26、244、247 步的复测图。详见[正式复测记录](docs/jvm-desktop-fix-plan.md#正式复测环境)。
 
 ## 事实基线
 
@@ -149,7 +151,7 @@ java -Xms64m -Xmx64m -XX:-UseAdaptiveSizePolicy -XX:NativeMemoryTracking=summary
 ### 关键实测值
 
 下面每个数都写成"`facts.<键路径>`"的形式——别信这份文档的转抄，自己读：
-`node -e "globalThis.window=globalThis; require('./jvm-animation/js/data/facts.js'); console.log(window.JVM_FACTS.nmt.total)"` → `{"reservedKb":1532019,"committedKb":153895}`（把键换成任意一个即可）。
+`node -e "globalThis.window=globalThis; require('./js/data/facts.js'); console.log(window.JVM_FACTS.nmt.total)"` → `{"reservedKb":1532019,"committedKb":153895}`（把键换成任意一个即可）。
 
 **堆与指针压缩（`facts.heap`）**：基址 `0xFC000000`（`heap.baseHex` = `0x00000000fc000000`）、大小 64MB（`heap.sizeBytes` = 67108864）、G1 region 1MB（`heap.regionSizeBytes` = 1048576）、`Compressed Oops mode: 32-bit`（`heap.coopMode`）、堆尾 `heap.endHex` = `0x0000000100000000`。
 
@@ -181,13 +183,13 @@ java -Xms64m -Xmx64m -XX:-UseAdaptiveSizePolicy -XX:NativeMemoryTracking=summary
 
 ### 口径与边界
 
-帧侧的分布（`node jvm-animation/tools/check.mjs` 的 note 行 + 直接数 `JVM.STEPS`）：`src.kind` = byte 141 / cpp 83 / java 53 / os 52 / native 23；顶栏两套 chip 的分档是 java 318 / native 34，判据在 `js/data/statusline.js` 的 `statusMode()` —— **看本帧有没有 JNI 实据**（`pc.env`/`jclass`/`args`/`handleTable` 或 `jniState` 为 native），不看 `src.kind`；带 `evidence` 的 100 帧；`mapsWindow:'focus'` 7 帧（21/26/195/225/291/292/293）；带 `arc` 的 8 帧（10/15/23/26/30/34/290/316）；`term.errs`、`heap.dropAddrs`、`maps.drop` 三个通道 0 帧使用（stderr 实测就是空串，不是没画）。
+当前 142 帧直接对应字节码，全部经过 V4 反算。97 帧另附独立证据或推演对照表，其余帧不继承旧命令。
 
 Windows 本机那份 Temurin `17.0.16+8` 的量法（`NMT total 1527862/150826`、`classes #527`、`thread #19`、`GC 62315`、`Compiler 169`、`Metaspace used 169K`、`class space used 8K`）**只作交叉验证**，不当"已实测"用：跨机只能对分类名与每线程/每池的粒度，总数对不上是预期结果（对账表见取证笔记的"跨机对账"一节）。本项目口径只有一个：上面那批 `facts.*`。
 
-取证过程与可复跑命令在 `../docs/superpowers/notes/2026-09-21-jvm-facts.md`。设计/UI/实现三份文档在 `../docs/superpowers/specs/2026-09-21-jvm-animation-*.md`。
+原始采样信息见 `js/data/facts.js` 的 `_provenance`。本项目另有[审查时的规范与实现对照](docs/jvm-desktop-review.md)。
 
 ## 架构上的两个取舍
 
-- **声明式增量帧表**，不是每帧全量快照：352 帧若每帧写全量是两万多个手写值（粗算），改一个 `-Xmx` 要改几百处。代价是 `js/merge.js` 390 行的合并逻辑（`wc -l` 实数）—— 它是查表式 `if/switch`，**动画运行时 `js/**` 里没有任何解析、回溯、依赖图或缩放算法**；所有解析都离线发生在 `tools/` 的抽取脚本里，产出的 `sources.js` / `facts.js` 是纯数据。
-- **两条钳位是 `js/ui-maps.js`（Tab2 地址空间）的**：有名段最小可见高 `MIN_LABEL_PX` = 20px、空隙钳 `MIN_GAP_PX` = 3px；全用户空间档总高 `SPAN` = 460px，"只看本帧附近"档是 ±16MB（`FOCUS_BYTES`），两档只是把除数换一下。物理内存条（Tab1）是另一套：`js/ui-phys.js` 的 `MIN_PX` = 2px，配"占比 < 3% 只钳成一条缝"。两个面板都不承诺宽度 = 容量，只承诺每一段都读得出字，真实字节数写在块内与 `title` 里。
+- 每个阶段首步保存锚点。直接进入、回退和重播都从当前阶段的锚点顺序合并。取证、连线和视图焦点只属于当前步。
+- 进程地址空间把段和空洞裁到当前窗口。有名段最小显示高度 20 px，间隔最小 3 px。附近窗口为中心左右各 16 MiB，边界使用十六进制偏移。

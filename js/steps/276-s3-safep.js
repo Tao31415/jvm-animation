@@ -7,13 +7,13 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var H = JVM.HEAP;
   var A = JVM.heapAddr;
 
   var MARK_FAT_FREE = '0x00007efb88050402（fat：低 2 位 10，高位 = ObjectMonitor*；_owner=0：争用过的锁不缩回薄锁，等 Monitor Deflation Thread）';
   var OBJS = R.objs.concat([
-    { addr: A(0x80), cls: 'java/lang/Object', size: 16, gen: 'old', layout: [
+    { addr: JVM.oldAddr(0x80), cls: 'java/lang/Object', size: 16, gen: 'old', layout: [
       { off: 0, sz: 8, name: 'markWord', val: MARK_FAT_FREE },
       { off: 8, sz: 4, name: 'compressed klass', val: '0x00000d68（jol 实测 java.lang.Object 的 klass id）' },
       { off: 12, sz: 4, name: 'padding', val: '—' } ] },
@@ -49,8 +49,9 @@
 
   S.push(
     {
+      mode: '机制演示',
       scene: 'multi', phase: 's3-safep', anchor: true, tag: 'inferred', layer: 'hotspot', focus: 'jvm',
-      src: { kind: 'cpp', cls: 'safepointSynchronize.cpp', note: '安全点前的世界' },
+      src: { kind: 'cpp', cls: 'safepoint.cpp', note: '安全点前的世界' },
       pc: { thread: 'main', klass: 'Multi', method: 'main', bci: 53, kind: 'java' },
       currentThread: 'main', threads: { upsert: [MAIN].concat(R.threads.slice(1)) },
       heap: { base: H.base, size: H.size, regionSize: H.regionSize, gen: 'young',
@@ -61,48 +62,50 @@
       term: { lines: ['6'] },
       what: 'S3 收尾：main 停在 bci 53（println 之后），w1/w2 已结束并从线程表里划掉，堆上的对象还留着。',
       cite: 'sources.js methods["main:([Ljava/lang/String;)V"]（code_length 54、最后一条是 bci 53 的 return）；facts.pools / jcmd GC.heap_info；VM 级线程清单见 facts.threads',
-      why: 'S3 最后 4 帧只讲机制：堆面板从此不回收对象（设计文档 §十一），除了本阶段这一帧显式带 gc 标记。',
+      why: '这是返回前的机制演示。仅凭程序输出和堆快照无法推断发生过 GC。',
       next: 'VM Thread 发起 SafepointSynchronize::begin。'
     },
     {
+      mode: '机制演示',
       scene: 'multi', phase: 's3-safep', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
-      src: { kind: 'cpp', cls: 'safepointSynchronize.cpp', note: 'begin()' },
+      src: { kind: 'cpp', cls: 'safepoint.cpp', note: 'begin()' },
       pc: { thread: 'vm', klass: null, method: null, bci: null, kind: 'vm' },
       currentThread: 'vm',
       threads: { upsert: [
         { tid: 'main', state: 'RUNNABLE', jniState: 'java', stackBase: 0x7239BB400000, stackKb: 1024,
           pc: { thread: 'main', klass: 'Multi', method: 'main', bci: 53, kind: 'java', safepoint: true }, frames: MAIN.frames },
         vmAt('SafepointSynchronize::begin', 0x00718a10) ] },
-      what: 'VM Thread 把 _SynchronizeState 置为正在请求安全点，所有 Java 线程在下一个安全点（方法返回、回边、monitorenter…）停下。',
-      why: '安全点不是抢占：Java 线程自己走到约定好的位置才停，所以 begin() 要做的是"轮询等待每个线程报到"。',
-      next: 'main 的 _thread_in_Java 翻到 _at_safepoint。',
-      cite: 'safepointSynchronize.cpp 的 begin()；JVMS 无此概念 —— 属 HotSpot 实现层'
+      what: 'VM Thread 请求安全点。正在执行 Java 代码的线程响应轮询，VM 确认其他线程也已处于可安全检查的状态。',
+      why: '安全点是 VM 的协调机制。Java 线程状态和 VM 内部的暂停状态分开显示。',
+      next: '按解释器帧的方法和字节码位置查找引用。',
+      cite: 'OpenJDK 17 · safepoint.cpp SafepointSynchronize::begin'
     },
     {
+      mode: '机制演示',
       scene: 'multi', phase: 's3-safep', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
       src: { kind: 'cpp', cls: 'frame.cpp', note: 'OopMap 栈上迭代' },
       pc: { thread: 'vm', klass: null, method: null, bci: null, kind: 'vm' },
       currentThread: 'vm',
       threads: { upsert: [
-        { tid: 'main', state: 'WAITING', jniState: 'at_safepoint', stackBase: 0x7239BB400000, stackKb: 1024,
-          pc: { thread: 'main', klass: 'Multi', method: 'main', bci: 53, kind: 'java', frozen: true }, frames: MAIN.frames } ] },
-      what: '所有线程报到后，VM Thread 做栈上迭代：bci 53 那一格里 args/r/t1/t2 **四个**引用槽在哪，是按**解释器帧的约定**推出来的 —— 局部表 0..max_locals-1 加操作数栈 0..max_stack-1 全部按 tag 判定，不是一张为这条 bci 定制的表。',
-      why: '没有这套位置规则就得扫全部栈槽猜哪个是引用 —— 精确 GC 的前提是"每个安全点都知道引用在哪"。要分清两种来源：真正按 bci 编好的 OopMapSet 只有**被 C1/C2 编译过**的方法才有；解释执行的帧（本场景的 Multi.main 就是，它跑的次数远没到分层编译的阈值）走 AbstractInterpreter 那条统一的解释器 OopMap 约定。所以"编译器早记好了"这句话对解释帧是不成立的。',
-      next: 'G1 只扫描、不 evacuate：end() 收尾，用量小幅回落。',
-      cite: 'OopMap 是 HotSpot 的实现概念、JVMS 没有对应章节；abstractInterpreter.cpp 的解释器 OopMap 约定（inferred：本机未跑 -XX:+PrintOopAddress 之类的取证）；frame.cpp 的 oaep（inferred）'
+        { tid: 'main', state: 'RUNNABLE', jniState: 'java', atSafepoint: true, stackBase: 0x7239BB400000, stackKb: 1024,
+          pc: { thread: 'main', klass: 'Multi', method: 'main', bci: 53, kind: 'java', frozen: true }, frames: MAIN.frames }, vmAt('根扫描', 0) ] },
+      what: 'VM 检查 main 的解释器帧。按方法与 BCI 53 查找 InterpreterOopMap，定位局部表中的 args、r、t1 和 t2 引用。',
+      why: 'HotSpot 用引用映射识别哪些槽保存对象引用。安全点暂停期间 main 的 Java 状态仍为 RUNNABLE，区别于 join 时的 WAITING。',
+      next: '结束根扫描，恢复 main，堆用量与 GC 次数保持不变。',
+      cite: 'OpenJDK 17 · frame.cpp oops_interpreted_do、oopMapCache.cpp OopMapCache::lookup'
     },
     {
+      mode: '机制演示',
       scene: 'multi', phase: 's3-safep', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
-      src: { kind: 'cpp', cls: 'safepointSynchronize.cpp', note: 'end()' },
+      src: { kind: 'cpp', cls: 'safepoint.cpp', note: 'end()' },
       pc: { thread: 'main', klass: 'Multi', method: 'main', bci: 53, kind: 'java' },
       currentThread: 'main',
-      threads: { upsert: [ { tid: 'main', state: 'RUNNABLE', jniState: 'java', stackBase: 0x7239BB400000, stackKb: 1024,
-        pc: { thread: 'main', klass: 'Multi', method: 'main', bci: 53, kind: 'java' }, frames: MAIN.frames } ] },
-      heap: { used: 2097512, gc: { kind: 'g1_pause', count: 1, ms: 2.1 } },
-      what: 'SafepointSynchronize::end() 把线程放回 _thread_in_Java；本次只做了卡清理与记忆集更新，Eden 用量回落 152B。',
-      why: '这一帧是 S3 里唯一允许堆"变少"的帧 —— 规则 8：used 只能增，除非帧里带 gc 标记。V9 就按这条查。',
+      threads: { upsert: [Object.assign({}, MAIN, { atSafepoint: false }), VM_T] },
+      heap: {},
+      what: '安全点结束，main 继续执行前仍停在 return。程序输出为 6。',
+      why: '这次演示只检查根引用，没有模拟对象回收或移动。一次安全点本身不能证明发生了 GC。',
       next: 'S4 从新锚点起步（JniDemo 已加载，libjnidemo.so 还没 dlopen）。',
-      cite: 'safepointSynchronize.cpp 的 end()（静态阅读：本机没有 JDK 的 C++ 源码树）；facts.pools 只有**一次**快照（G1 Eden used=1048576 / committed=26214400、Old used=970752、Survivor=0）。本帧不给 evidence：采集用的日志口径是 -Xlog:gc+heap+coops=debug（facts.cmd.logs），facts 里没有任何一条 Pause Young 的实测样本，所以"回落 152B / 2.1ms"是动画自己的推演值（帧标 inferred），不是量出来的'
+      cite: 'OpenJDK 17 · safepoint.cpp SafepointSynchronize::end · facts.run.Multi 仅核对输出'
     }
   );
 })();

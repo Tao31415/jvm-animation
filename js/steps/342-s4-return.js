@@ -1,7 +1,7 @@
-// 阶段 s4-return（10 帧 / 步 342–351）：返回值出 .so（jint 走 eax、对象走整 64 位 rax）→ HandleMark 出栈 →
+// 阶段 s4-return（10 帧 / 步 342–351）：返回值出 .so（jint 走 eax、对象走整 64 位 rax）→ 返回过渡检查 →
 // _thread_in_native 切回 _thread_in_Java（此刻若正请求安全点会停在 check_safepoints）→ 弹 native 帧 →
 // iload_1 → invokedynamic 拼接（只点一层）→ invokevirtual println → write(1,…) → 控制台 `HELLO FROM JNI / 42`。
-// 末帧收在 JNI_OnUnload → DestroyJavaVM → _exit(0)（facts.so.loadLibraryRun 的 exitCode 实测 0）。
+// 末帧收在 DestroyJavaVM → _exit(0)（facts.so.loadLibraryRun 的 exitCode 实测 0）。
 // 规则 F1：346/347/349/350 是解释器派发帧，面板画它们执行之前；拼接产物与控制台行都打在下一帧。
 
 (function () {
@@ -10,7 +10,7 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var H = JVM.HEAP;
   var A = JVM.heapAddr;
   var F = JVM.FACTS || {};
@@ -46,7 +46,7 @@
   var SYM = {};
   (SO.dynsyms || []).forEach(function (d) { if (d.name) SYM[d.name] = d; });
   var UP_OFF = SYM.Java_JniDemo_nativeUpper ? SYM.Java_JniDemo_nativeUpper.value : 0x1188;
-  var UNLOAD_OFF = SYM.JNI_OnUnload ? SYM.JNI_OnUnload.value : 0x113b;
+  var ADD_OFF = SYM.Java_JniDemo_nativeAdd ? SYM.Java_JniDemo_nativeAdd.value : 0x1159;
   // JNIEnv 的地址不填（顶栏恒为 —）：facts 里没有任何实测出处，旧值借的是 .so 装载基址 = 编地址。
   // 详见 312-s4-call.js 顶部同名注释。
   var ENV = null;
@@ -56,19 +56,19 @@
     flags: 'ACC_PUBLIC ACC_SUPER', superName: 'java/lang/Object', interfaces: [], fields: [],
     methods: [
       { name: '<init>', desc: '()V', flags: 'ACC_PUBLIC', codeLen: 5, maxStack: 1, maxLocals: 1 },
-      { name: 'nativeAdd', desc: '(II)I', flags: 'ACC_PRIVATE, ACC_STATIC, ACC_NATIVE', codeLen: null },
-      { name: 'nativeUpper', desc: '(Ljava/lang/String;)Ljava/lang/String;', flags: 'ACC_PRIVATE, ACC_STATIC, ACC_NATIVE', codeLen: null },
+      { name: 'nativeAdd', entryPoint: 'libjnidemo.so+0x' + ADD_OFF.toString(16), bound: '已绑定', desc: '(II)I', flags: 'ACC_PRIVATE, ACC_STATIC, ACC_NATIVE', codeLen: null },
+      { name: 'nativeUpper', entryPoint: 'libjnidemo.so+0x' + UP_OFF.toString(16), bound: '已绑定', desc: '(Ljava/lang/String;)Ljava/lang/String;', flags: 'ACC_PRIVATE, ACC_STATIC, ACC_NATIVE', codeLen: null },
       { name: 'main', desc: '([Ljava/lang/String;)V', flags: 'ACC_PUBLIC, ACC_STATIC', codeLen: 26, maxStack: 3, maxLocals: 2 },
       { name: '<clinit>', desc: '()V', flags: 'ACC_STATIC', codeLen: 6, maxStack: 1, maxLocals: 0 }],
     cp: [{ idx: 7, kind: 'Methodref', text: 'JniDemo.nativeAdd:(II)I', state: 'resolved' },
          { idx: 13, kind: 'Fieldref', text: 'java/lang/System.out:Ljava/io/PrintStream;', state: 'resolved' },
          { idx: 19, kind: 'String', text: 'hello from jni', state: 'resolved' },
          { idx: 21, kind: 'Methodref', text: 'JniDemo.nativeUpper:(Ljava/lang/String;)Ljava/lang/String;', state: 'resolved' },
-         { idx: 25, kind: 'InvokeDynamic', text: '#0:makeConcatWithConstants:(Ljava/lang/String;I)Ljava/lang/String;', state: 'resolved' },
-         { idx: 29, kind: 'Methodref', text: 'java/io/PrintStream.println:(Ljava/lang/String;)V', state: 'resolved' },
+         { idx: 25, kind: 'InvokeDynamic', text: '#0:makeConcatWithConstants:(Ljava/lang/String;I)Ljava/lang/String;', state: 'unresolved' },
+         { idx: 29, kind: 'Methodref', text: 'java/io/PrintStream.println:(Ljava/lang/String;)V', state: 'unresolved' },
          { idx: 35, kind: 'String', text: 'jnidemo', state: 'resolved' },
          { idx: 37, kind: 'Methodref', text: 'java/lang/System.loadLibrary:(Ljava/lang/String;)V', state: 'resolved' },
-         { idx: 54, kind: 'String', text: '\\u0001 / \\u0001', state: 'resolved', note: 'BootstrapMethods[0] 的 recipe' }] };
+         { idx: 54, kind: 'String', text: '\\u0001 / \\u0001', state: 'unresolved', note: 'BootstrapMethods[0] 的 recipe' }] };
   var CLASSES = R.classes.concat([K_JNIDEMO]);
 
   function fr(klass, method, bci, locals, operands, cpRef) {
@@ -79,7 +79,7 @@
   function O(val, sig) { return { val: val, sig: sig }; }
   var ARGS = L(0, 'args', '[Ljava/lang/String;', 'String[]@0x1040（长度 0）');
   var N1 = L(1, 'n', 'I', '42');
-  var PS = O('PrintStream@0x200（System.out）', 'Ljava/io/PrintStream;');
+  var PS = O('PrintStream@0x100200（System.out）', 'Ljava/io/PrintStream;');
   var STR_IN = O('String "hello from jni"@0x1130', 'Ljava/lang/String;');
   var STR_UP = O('String "HELLO FROM JNI"@0x1168（nativeUpper 的返回值）', 'Ljava/lang/String;');
   var INT42 = O('42', 'I');
@@ -143,40 +143,35 @@
       maps: { highlight: 'libjnidemo.so' },
       what: '★ 两次调用的返回值对照：`jint` 只被读低 32 位（eax=42，高半截是垃圾），`jstring` 要读完整 64 位 rax —— 里面是句柄表里的一个地址。',
       why: '这就是"标量进出"与"引用进出"在机器层的唯一区别：位宽不同、后续处理也不同（标量直接进 Java 栈槽；引用必须由 wrapper 从句柄解回 oop 再写进栈格，顺带做一次 is_oop 检查，CheckJNI 模式下更严）。',
-      next: '句柄要随 HandleMark 一起出栈。',
+      next: '先通过 native 返回时的过渡检查，再处理对象引用。',
       cite: 'x86-64 SysV ABI（返回值在 rax，整 64 位有效）；jnidemo.c 的两个签名（sources.js）；inferred：句柄解回 oop 的过程属实现层',
       evidence: { cmd: 'cat jni/jnidemo.c', out: [
         'JNIEXPORT jint   JNICALL Java_JniDemo_nativeAdd (JNIEnv *env, jclass c, jint a, jint b);',
         'JNIEXPORT jstring JNICALL Java_JniDemo_nativeUpper(JNIEnv *env, jclass c, jstring s);' ] }
     },
-    // ── 344 HandleMark 出栈 ────────────────────────────────────────────────
+    // ── 344 返回过渡检查 ────────────────────────────────────────────────
     {
       scene: 'jni', phase: 's4-return', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
-      src: { kind: 'native', cls: 'jnidemo.c', method: 'Java_JniDemo_nativeUpper', note: 'HandleMark 出栈：两格局部引用释放' },
-      pc: natPc({ args: '—', ret: '句柄已解回 oop，表清空', handleTable: ['（HandleMark 出栈：[0]/[1] 释放，无需 DeleteLocalRef）'] }),
+      src: { kind: 'cpp', cls: 'templateInterpreterGenerator_x86.cpp', note: 'native_trans 检查' },
+      pc: natPc({ sym: 'native_trans · safepoint / suspend check', ret: 'rax = jstring（仍为句柄）' }),
       currentThread: 'main',
-      threads: { upsert: [thread({ state: 'NATIVE',
-        pc: natPc({ args: '—', ret: '句柄已解回 oop，表清空', handleTable: ['（HandleMark 出栈：[0]/[1] 释放）'] }),
-        nativeFrames: [{ sym: 'native wrapper（.so 帧已弹出）', lib: 'libjvm.so', off: 0x006a10a0 }] })] },
-      what: 'HandleMark 出栈：两格局部引用一起失效（不用逐格 DeleteLocalRef，那是表第 ' + n('DeleteLocalRef') + ' 项的手动版），.so 的 C 帧弹掉，只剩 wrapper 在做 Java 侧的收尾。',
-      why: '"局部引用只在当前 native 调用内有效"这条规矩的兑现点就在这一帧。String@0x1168 那个对象本身当然还在堆上 —— 被解引用写进 Java 栈格之后它就有正式的 oop 引用了，句柄表只是过桥的那截木板。',
-      next: '最后一道关卡：状态位翻回 _thread_in_Java 时的安全点检查。',
-      cite: 'JNI 规范 §4.5（局部引用生命周期）；facts.jniTable.byName.DeleteLocalRef=' + n('DeleteLocalRef') + '；hotspot 的 JNIHandleMark（inferred）'
+      threads: { upsert: [thread({ state: 'NATIVE', jniState: 'native_trans', pc: natPc({ sym: 'native_trans · safepoint / suspend check', ret: 'rax = jstring（仍为句柄）' }), nativeFrames: [{ sym: 'native_trans', lib: 'libjvm.so' }] })] },
+      what: '本地函数返回 jstring。线程先进入 _thread_in_native_trans，检查安全点和挂起请求。返回值仍是句柄。',
+      why: '这里按 HotSpot 17 x86 解释器路径说明。线程完成过渡检查后才能安全恢复 Java 执行。',
+      next: '切回 Java 状态，再复位句柄块并转换返回值。',
+      cite: 'HotSpot 17 x86 · templateInterpreterGenerator_x86.cpp generate_native_entry'
     },
     // ── 345 ★check_safepoints 那一拦 ──────────────────────────────────────
     {
       scene: 'jni', phase: 's4-return', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
-      src: { kind: 'cpp', cls: 'thread.cpp', note: '_thread_in_native → _thread_in_native_trans → _thread_in_Java' },
-      pc: natPc({ args: '—', ret: '—', sym: 'JavaThread::check_safepoints_and_transition_from_native@libjvm.so' }),
+      src: { kind: 'cpp', cls: 'templateInterpreterGenerator_x86.cpp', note: '恢复 Java 状态与返回引用转换' },
+      pc: natPc({ sym: 'JNIHandles::resolve', ret: '返回引用 → oop', handleTable: [] }),
       currentThread: 'main',
-      threads: { upsert: [thread({ state: 'NATIVE', jniState: 'native_trans',
-        pc: natPc({ args: '—', ret: '—', sym: 'JavaThread::check_safepoints_and_transition_from_native@libjvm.so',
-                    handleTable: [], safepoint: '若 _SynchronizeState 正在请求 → 在此停住报到' }),
-        nativeFrames: [{ sym: 'native wrapper', lib: 'libjvm.so', off: 0x006a10a0 }] })] },
-      what: '★ 回 Java 之前必须先过这一关：状态先翻到 `_thread_in_native_trans`，然后查安全点轮询字 —— 如果 VM Thread 此刻正在 `SafepointSynchronize::begin()`，线程就**停在 check_safepoints 报到**，等 `end()` 才继续；否则直接翻到 `_thread_in_Java`。',
-      why: '为什么偏偏在这里拦：native 期间 GC 可能已经移动过对象、句柄表也已经解引用完，此刻 Java 栈即将解冻 —— 只有在这个点等一拍，才能既不等 C 代码、又不让解冻后的栈跟堆里的新地址错位。对照 322 帧：出去时不需要这一拍，回来时才需要。',
-      next: '解冻完成：下一帧回到 Java 口径，返回值已经躺在栈上。',
-      cite: 'thread.cpp 的 transition_from_native 与安全点检查；safepointSynchronize.cpp 的 begin/end；S3 的 222 帧（_thread_in_native 的引入）与 276–279 那四帧安全点（同一机制的另一半）',
+      threads: { upsert: [thread({ state: 'RUNNABLE', jniState: 'Java', pc: natPc({ sym: 'JNIHandles::resolve', ret: '返回引用 → oop', handleTable: [] }), nativeFrames: [] })] },
+      what: '线程切回 _thread_in_Java。解释器复位 JNI 局部句柄块的分配位置，再把保存的返回句柄解析为 oop。',
+      why: '复位分配位置没有立即覆盖返回句柄的内容。这是解释器内部的收尾顺序，调用方不能继续使用已结束调用的局部引用。',
+      next: 'main 恢复到 BCI 16，栈上保留 PrintStream 和返回字符串。',
+      cite: 'HotSpot 17 x86 · templateInterpreterGenerator_x86.cpp generate_native_entry',
       // 不给 evidence：本机没有 JDK 的 C++ 源码树可 grep（连 thread.cpp 都不在仓库里），而旧版这条写的
       // threadSolaris.cpp 随 Solaris 支持在 JDK 14 就被删了 —— 命令必然跑不通。状态机那一串名字属静态阅读。
     },
@@ -188,7 +183,7 @@
       currentThread: 'main',
       threads: { upsert: [javaT(16, [PS, STR_UP], null)] },
       what: '口径切回 Java：VM 栈解冻（1 帧、nativeFrames 清空），nativeUpper 的返回值压在了参数那一格的位置上 —— 栈上现在是 (PrintStream, String"HELLO FROM JNI"@0x1168)。即将执行 `16: iload_1`。',
-      why: '参数那格 String@0x1130 已经完成了它的使命（C 侧读完内容后随 HandleMark 失效），栈格被返回值原地覆盖 —— 这正是 invokestatic 弹参数/压返回值的形状。slot1 的 42 还好好地在局部表里，等着这一帧被读上来。',
+      why: '调用消耗参数字符串，返回的 Java 引用占一个栈槽。下一条 iload_1 会把先前的整数结果压回栈。',
       next: 'bci 17 的 invokedynamic 要吞三格吐一格。',
       cite: 'sources.js main.instrs bci 16（iload_1, size 1）+ locals（n slot1 8–26）；JVMS §6.5 iload、§2.11.1'
     },
@@ -239,6 +234,7 @@
     },
     // ── 350 控制台落定 + return 之前 ───────────────────────────────────────
     {
+      mt: { classes: [{ name: 'JniDemo', cp: [{ idx: 29, state: 'resolved' }] }] },
       scene: 'jni', phase: 's4-return', tag: 'verified', layer: 'os', focus: 'term',
       src: { kind: 'byte', cls: 'JniDemo', method: 'main', bci: 25, expect: 'return' },
       pc: { thread: 'main', klass: 'JniDemo', method: 'main', bci: 25, kind: 'java' },
@@ -247,26 +243,26 @@
       term: { put: 'HELLO FROM JNI / 42\n' },
       what: 'println 的三层走到最底下：`write(1, "HELLO FROM JNI / 42\\n", 20)` 落进控制台（strace 实测 seq 492），栈被弹空，main 停在 `25: return` 之前。',
       why: '这一帧是 F1 的收尾帧：src 指向 return，面板显示的却是上一条（invokevirtual）执行完的样子 —— 栈 0 格 + 屏幕上那一行。20 字节 = "HELLO FROM JNI"（14）+ " / "（3）+ "42"（2）+ 换行（1）= 19 个可见字符再加那一个 \n，一半来自 .so 里的那个 C 循环、一半来自寄存器 eax 里的那个 int。',
-      next: '末帧：main 弹栈、JNI_OnUnload、DestroyJavaVM、_exit(0)。',
+      next: '执行 main 的 return，结束本次进程。',
       cite: 'facts.syscallSeq.jni seq 492（write 的字节数 20 实测）+ facts.so.loadLibraryRun.stdoutBytes=20；sources.js main.instrs bci 25',
       evidence: { cmd: 'strace -e write java … JniDemo', out: ['492 write(1, "HELLO FROM JNI / 42\\n", 20) = 20'] }
     },
     // ── 351 S4 末帧：卸载与退出 ────────────────────────────────────────────
     {
+      mode: '进程结束',
       scene: 'jni', phase: 's4-return', tag: 'inferred', layer: 'hotspot', focus: 'term',
-      src: { kind: 'os', cls: 'JniDemo', method: 'main', note: 'JNI_OnUnload → DestroyJavaVM → _exit(0)' },
-      pc: { thread: 'main', klass: 'JniDemo', method: 'main', bci: 25, kind: 'java' },
+      src: { kind: 'os', cls: null, note: 'JavaMain → DestroyJavaVM → exit(0)' },
+      pc: { thread: 'main', kind: 'native', bci: null, sym: 'exit(0)' },
       currentThread: 'main',
-      threads: { upsert: [thread({ state: 'RUNNABLE', jniState: 'vm', bci: null, frames: [], nativeFrames: [
-        { sym: 'JNI_OnUnload', lib: 'libjnidemo.so', off: UNLOAD_OFF }] })] },
+      threads: { upsert: [thread({ state: 'TERMINATED', jniState: null, pc: { thread: 'main', kind: 'native', bci: null, sym: 'exit(0)' }, frames: [], nativeFrames: [] })] },
       maps: { highlight: 'libjnidemo.so' },
       // 退出码走帧而不是让面板去猜末帧：数值直接取实测那条（facts.so.loadLibraryRun.exitCode，实测 0），
       // 不是推定。errs 一个都没用 —— 同一次跑的 facts.so.loadLibraryRun.stderr 是空串，没有红字可画。
       term: { exit: (SO.loadLibraryRun || {}).exitCode },
-      what: '收口：main 的帧弹出、JavaThread 走 shutdown 序列；VM 在卸载这个 .so 之前调 `JNI_OnUnload`（实测偏移 0x' + UNLOAD_OFF.toString(16) + '、30 字节，函数体只做 `g_vm = NULL`），随后 dlclose 让三段映射退出地址空间，最后 _exit(0)。',
-      why: '顺序是反的：加载时 dlopen→JNI_OnLoad，卸载时 JNI_OnUnload→dlclose —— 因为 .so 得在 VM 还活着的时候拿到"我要走了"的通知。exitCode 实测 0（facts.so.loadLibraryRun），与 S1 的 Hello 一样是本场景的终点判定，V11 直接按末帧控制台含 "HELLO FROM JNI / 42" 断言。',
-      next: '四个场景到此齐：控制台四行分别是 Hello, world / shape:circle 12.56636 / 6 / HELLO FROM JNI / 42。',
-      cite: 'facts.so.dynsyms（JNI_OnUnload value=0x' + UNLOAD_OFF.toString(16) + ' size=30）+ facts.so.loadLibraryRun（exitCode 0 / stderr 空）；jnidemo.c:12–14（sources.js）',
+      what: 'main 返回，进程以退出码 0 结束。标准输出为 HELLO FROM JNI / 42。',
+      why: '本例由应用类加载器加载库。若改由可回收的自定义类加载器加载，库卸载时才可能调用 JNI_OnUnload。导出该符号和正常退出都不能证明回调已执行。',
+      next: '本场景结束，可重播两次本地调用。',
+      cite: 'facts.so.loadLibraryRun · JNI Invocation API · JNI_OnUnload · NativeLibraries.java',
       evidence: { cmd: (SO.loadLibraryRun && SO.loadLibraryRun.cmd) || 'java -Djava.library.path=jni -Xms64m -Xmx64m JniDemo',
         out: [(SO.loadLibraryRun && SO.loadLibraryRun.stdout || 'HELLO FROM JNI / 42\n').replace('\n', '') + '   (exit ' + (SO.loadLibraryRun ? SO.loadLibraryRun.exitCode : 0) + ')'] }
     }

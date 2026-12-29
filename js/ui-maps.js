@@ -43,7 +43,7 @@
 
   JVM.ui = JVM.ui || {};
   JVM.ui.maps = {
-    box: null, manual: null, nmtFilter: null, lastNmt: null, scroll: null, lastCenter: null,
+    box: null, manual: null, nmtFilter: null, lastNmt: null, scroll: null, centerPending: false,
 
     mount: function (box) {
       this.box = box;
@@ -54,6 +54,10 @@
         '<div class=maps-filterbar></div>' +
         '<div class="maps-wrap"><div class="maps-scroll"></div></div>';
       this.scroll = box.querySelector('.maps-scroll');
+      if (typeof ResizeObserver === 'function') {
+        this.observer = new ResizeObserver(function () { self.redraw(); });
+        this.observer.observe(this.scroll);
+      } else window.addEventListener('resize', function () { self.redraw(); });
       [].forEach.call(box.querySelectorAll('.wins button'), function (b) {
         b.addEventListener('click', function () {
           self.manual = b.getAttribute('data-w');
@@ -65,6 +69,21 @@
     // 手点只在"停在同一帧不改动"期间有效，一走帧就交还给帧表的 mapsWindow（spec:ui §5.2）。
     windowOf: function (state, sameFrame) {
       return (sameFrame && this.manual) || state.maps.mapsWindow || 'all';
+    },
+
+    redraw: function (animate) {
+      var body = this.scroll, state = JVM.state;
+      if (!state || !body.clientWidth) return;
+      var svg = body.querySelector('.arc');
+      if (svg && svg.clientWidth === body.clientWidth && svg.clientHeight === body.scrollHeight) return;
+      if (svg) svg.remove();
+      if (state.arc) this.drawArc(state, body, animate);
+      if (this.centerPending) {
+        var w = (this.nmtFilter && body.querySelector('.mseg.hl')) ||
+          body.querySelector('.wrote') || body.querySelector('.mseg.hl');
+        if (w) body.scrollTop = w.offsetTop - (body.clientHeight - w.offsetHeight) / 2;
+        this.centerPending = false;
+      }
     },
 
     render: function (state, prev) {
@@ -82,20 +101,19 @@
       for (i = 0; i < state.changed.maps.length; i++) wroteKeys[state.changed.maps[i]] = true;
 
       // 「只看本帧附近」档：以本帧变化的段为中心，±16MB 之外的段折成一行提示。
-      // 没有变化段时沿用上一次的中心（面板自己的视图状态，不动数据）。
+      // 无变化时优先沿用从阶段锚点重放得到的中心。
       var lo = 0, hi = top, outside = 0;
       if (cur === 'focus') {
         var center = null;
         for (i = segs.length - 1; i >= 0; i--) {
           if (wroteKeys[segs[i].name + '#' + segs[i].perm] || state.maps.highlight === segs[i].name) { center = segs[i].off || 0; break; }
         }
-        if (center === null) center = this.lastCenter;
+        if (center === null) center = state.maps.center;
         if (center === null || center === undefined) {
           center = null;
           for (i = 0; i < segs.length; i++) if (center === null || segs[i].off < center) center = segs[i].off || 0;
         }
         if (center === null) center = 0;
-        this.lastCenter = center;
         lo = Math.max(0, center - FOCUS_BYTES); hi = center + FOCUS_BYTES;
       }
       this.box.querySelector('.base').textContent = 'base=' + hex(base) + '（ASLR 每次不同，下面一律显示 +偏移）';
@@ -115,7 +133,7 @@
         var s = segs[i];
         totalKb += s.sizeKb || 0;
         var off = s.off || 0, bytes = (s.sizeKb || 0) * 1024;
-        if (cur === 'focus' && (off + bytes < lo || off > hi)) { outside++; continue; }
+        if (off + bytes <= lo || off >= hi) { outside++; continue; }
         rows.push(s);
       }
       var win = cur === 'focus' ? (hi - lo) : Math.max(top, 1);
@@ -128,21 +146,23 @@
         html += '<div class="mrow ax-top"><span class=ax>' + hexOff(hi) + '</span><span class=cap>高地址</span></div>';
         for (i = 0; i < rows.length; i++) {
           var g = rows[i];
-          var goff = g.off || 0, gbytes = (g.sizeKb || 0) * 1024;
+          var start = g.off || 0, goff = Math.max(start, lo);
+          var gbytes = Math.min(hi, start + g.sizeKb * 1024) - goff;
           var gap = cursorHi - (goff + gbytes);
           if (gap > 0) {
             var gh = Math.max(MIN_GAP_PX, gap / win * SPAN);
             html += '<div class="mrow gap" style="height:' + gh.toFixed(1) + 'px"><span class=ax></span>' +
               '<span class=gapline>' + (gh > 11 ? sz(gap / 1024) + ' 空洞' : '') + '</span></div>';
           }
-          cursorHi = goff;
+          cursorHi = Math.min(cursorHi, goff);
           html += segRow(g, gbytes, win);
         }
-        if (cursorHi > 0) {
-          html += '<div class="mrow gap" style="height:' + Math.max(MIN_GAP_PX, cursorHi / win * SPAN).toFixed(1) + 'px">' +
-            '<span class=ax></span><span class=gapline>' + sz(cursorHi / 1024) + ' 空洞</span></div>';
+        var bottom = Math.max(0, cursorHi - lo);
+        if (bottom) {
+          html += '<div class="mrow gap" style="height:' + Math.max(MIN_GAP_PX, bottom / win * SPAN).toFixed(1) + 'px">' +
+            '<span class=ax></span><span class=gapline>' + sz(bottom / 1024) + ' 空洞</span></div>';
         }
-        html += '<div class="mrow ax-top"><span class=ax>' + hexOff(0) + '</span><span class=cap>低地址（base）</span></div>';
+        html += '<div class="mrow ax-top"><span class=ax>' + hexOff(lo) + '</span><span class=cap>窗口低端</span></div>';
         if (outside) html += '<div class=outside>… 窗口外还有 ' + outside + ' 段（切回「全用户空间」看）…</div>';
       }
       var body = this.scroll;
@@ -158,12 +178,7 @@
           })(rows[i]));
         }
       }
-      if (state.arc) this.drawArc(state, body);
-      var w = (this.nmtFilter ? body.querySelector('.mseg.hl') : null) ||
-              body.querySelector('.wrote') || body.querySelector('.mseg.hl');
-      if (w && w.scrollIntoView && (!prev || prev.no !== state.no || this.nmtFilter !== this.lastNmt)) {
-        w.scrollIntoView({ block: 'center' });
-      }
+      this.centerPending = !sameFrame || this.nmtFilter !== this.lastNmt;
       this.lastNmt = this.nmtFilter;
       this.lastTotal = totalKb;
 
@@ -172,7 +187,7 @@
       var fb = this.box.querySelector('.maps-filterbar');
       if (fb) fb.innerHTML =
         '视窗口 ' + (this.nmtFilter ? '全用户空间（NMT 过滤强制展开）'
-          : cur === 'focus' ? '本帧附近 +0x' + (lo / 1048576).toFixed(0) + 'M–+0x' + (hi / 1048576).toFixed(0) + 'M'
+          : cur === 'focus' ? '本帧附近 +' + (lo / 1048576).toFixed(0) + ' MiB–+' + (hi / 1048576).toFixed(0) + ' MiB'
             : '全用户空间 0–+' + (top / 1073741824).toFixed(2) + 'GB') +
         ' · 画出 ' + rows.length + ' / ' + segs.length + ' 段 · 斜纹（---p 预留未提交）' + guardN + ' 段' +
         (this.nmtFilter
@@ -180,6 +195,8 @@
           : hlN ? ' · <b class=hln>高亮 ' + hlN + ' 段</b>' : '') +
         ' · 有名段最小 ' + MIN_LABEL_PX + 'px、空隙钳 ' + MIN_GAP_PX + 'px' +
         (sameFrame && this.manual ? ' · <b>手点覆盖中</b>（下一步交还给帧表）' : ' · 窗口由帧表驱动');
+
+      this.redraw(JVM.player.animate(state, prev));
 
       function segRow(s, bytes, w) {
         var key = s.name + '#' + s.perm;
@@ -192,11 +209,11 @@
           s.perm === 'rw-p' ? 'data' : s.perm === 'r--s' ? 'shared' : 'ro';
         var nmtCls = 'nmt-' + String(s.nmt || 'none').toLowerCase().replace(/[^a-z]/g, '');
         return '<div class="mrow" style="height:' + h.toFixed(1) + 'px" data-k="' + esc(key) + '">' +
-          '<span class=ax>+' + hexOff(s.off) + '</span>' +
+          '<span class=ax>+' + hexOff(Math.max(lo, s.off || 0)) + '</span>' +
           '<div class="mseg ' + permCls + ' ' + nmtCls + (chg ? ' wrote' : '') + (hl ? ' hl' : '') + '" title="' +
           esc(mapsLine(base, s, row)) + '">' +
           '<b>' + esc(s.name) + '</b>' +
-          '<em>' + esc(s.perm || '—') + ' · ' + sz(s.sizeKb) + '</em>' +
+          '<em>' + esc(s.perm || '—') + ' · ' + sz(bytes / 1024) + (bytes < s.sizeKb * 1024 ? '（窗口内）' : '') + '</em>' +
           '<span class=nmttag>' + (s.nmt ? 'NMT:' + esc(s.nmt) : 'NMT:—') + '</span>' +
           (row && row.rssKb ? '<span class=rsstar>Rss ' + sz(row.rssKb) + '</span>' : '') +
           (row && row.path ? '<span class=path>' + esc(row.path) + '</span>' : '') +
@@ -207,7 +224,7 @@
     },
 
     // dlopen/mmap 那一帧：从来源段画一条弧线指向新段（CSS stroke-dashoffset 播动，无 JS 动画库）。
-    drawArc: function (state, body) {
+    drawArc: function (state, body, animate) {
       var a = state.arc;
       var segs = state.maps.mappings, from = null, to = null, i;
       for (i = 0; i < segs.length; i++) {
@@ -222,22 +239,23 @@
         if (!eTo && k.indexOf(a.to + '#') === 0) eTo = all[i];
         if (!eFrom && k.indexOf(a.from + '#') === 0) eFrom = all[i];
       }
-      if (!eFrom && !eTo) return;
-      var pending = !eTo;   // 目标段还没出现：本帧显示的是"执行之前"，弧线只画到半路
-      var W = body.clientWidth, y1 = eFrom ? eFrom.offsetTop + eFrom.offsetHeight / 2 : 10,
-          y2 = eTo ? eTo.offsetTop + eTo.offsetHeight / 2 : y1 + 40;
-      var x = W - 90, bulge = 42;
-      var label = (a.label || 'mmap()') + (pending ? '（目标段将在下一帧出现）' : '');
+
+      var pending = !to;   // 目标段还没出现：本帧显示的是"执行之前"，弧线只画到半路
+      var W = body.clientWidth, y1 = eFrom ? eFrom.offsetTop + eFrom.offsetHeight / 2 : (eTo ? Math.max(10, eTo.offsetTop - 40) : 10),
+          y2 = eTo ? eTo.offsetTop + eTo.offsetHeight / 2 : Math.min(body.scrollHeight - 12, y1 + 40);
+      var x = Math.max(0, W - 90), bulge = 42;
+      var label = (a.label || 'mmap()') + (pending ? '（目标尚未映射）' : !eTo ? '（目标在窗口外）' : '') +
+        (from && !eFrom ? '（来源在窗口外）' : '');
       var svg = '<svg class="arc' + (pending ? ' pending' : '') + '" width=' + W + ' height=' + body.scrollHeight + '>' +
         '<path class=arcline d="M ' + x + ' ' + y1 + ' C ' + (x + bulge) + ' ' + y1 + ' ' + (x + bulge) + ' ' + y2 + ' ' + (x + 2) + ' ' + y2 + '"/>' +
         '<text class=arctxt x="' + (x + bulge + 4) + '" y="' + ((y1 + y2) / 2 + 3) + '" text-anchor=end>' + esc(label) + '</text></svg>';
       body.insertAdjacentHTML('beforeend', svg);
       var p = body.querySelector('.arc .arcline');
-      if (p && p.getTotalLength && !pending) {
+      if (animate && p && p.getTotalLength && !pending) {
         var L = p.getTotalLength();
         p.style.strokeDasharray = L + ' ' + L;
         p.style.strokeDashoffset = String(L);
-        setTimeout(function () { p.style.strokeDashoffset = '0'; }, 20);
+        requestAnimationFrame(function () { if (p.isConnected) p.style.strokeDashoffset = '0'; });
       }
     },
 

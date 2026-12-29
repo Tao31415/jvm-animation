@@ -53,6 +53,10 @@
     var src = state.src || {};
     var out = { kind: src.kind || 'os', cls: src.cls, file: src.file || null, line: src.line || null,
                 bci: (src.bci === undefined ? null : src.bci), method: src.method || null, error: null, entry: null, M: null, note: src.note || null };
+    if (src.kind === 'native' && src.symbolOnly) {
+      out.lang = 'symbol';
+      return out;
+    }
     if (src.kind === 'java' || src.kind === 'byte' || src.kind === 'native' || (src.file && /\.c$/.test(src.file))) {
       out.entry = entryOf(src);
       if (!out.entry) {
@@ -68,7 +72,8 @@
         return out;
       }
       if (out.kind === 'byte') {
-        if (!out.M || !out.M.bciToLine) { out.error = '?? <missing bytecode row> ' + src.cls + '::' + src.method + ' bci ' + src.bci; return out; }
+        if (!out.M || !out.M.bciToLine || out.M.bciToLine[src.bci] === undefined ||
+            !out.M.instrs.some(function (i) { return i.bci === src.bci; })) { out.error = '?? <missing bytecode row> ' + src.cls + '::' + src.method + ' bci ' + src.bci; return out; }
         out.line = out.M.bciToLine[src.bci] === undefined ? null : out.M.bciToLine[src.bci];
       } else if (out.M && out.M.lineToBci && out.line !== null) {
         out.bciRange = out.M.lineToBci[out.line] || null;
@@ -104,6 +109,10 @@
   function javaRows(state, r) {
     var S = r.entry || sources()[r.file];
     if (!S || !S.lines || !S.lines.length) {
+      if (r.lang === 'symbol') {
+        return '<div class="row head">调用关系 · ' + esc(r.cls) + '</div><div class="row note-line">' +
+          esc(r.note) + '</div><div class="row note-line">' + esc(state.pc && state.pc.sym) + '</div>';
+      }
       var what = r.kind === 'cpp' ? 'HotSpot C++ 源码不在演示范围内（帧给的是文件名与函数）' :
         r.kind === 'os' ? '本帧不指向任何源码：内核/ELF/系统调用视角' :
         r.lang === 'library' ? '运行时镜像 lib/modules 里的库方法，jar 里没有 .java' :
@@ -133,7 +142,7 @@
   function byteRows(state, r) {
     var M = r.M;
     if (!M || !M.instrs) {
-      var note = r.kind === 'byte' ? '?? <missing bytecode row>：sources.js 里查不到这个方法的 LineNumberTable' :
+      var note = r.lang === 'symbol' ? '符号视图 · ' + state.cite : r.kind === 'byte' ? '?? <missing bytecode row>：sources.js 里查不到这个方法的 LineNumberTable' :
         r.kind === 'native' ? '── native 方法：方法表里没有 Code 属性，跑的是 .so 里的机器码 ──' :
         '── 本帧不指向字节码（左列是 C/HotSpot/OS 视角）──';
       return '<div class="row nosrc">' + esc(note) + '</div>';
@@ -182,17 +191,65 @@
     return bits;
   }
 
-  function noteOf(state, r) {
-    var h = [];
-    h.push('<div class=nrow><b>这一步做什么</b>' + (esc(state.what) || '<span class=err>帧未填 what</span>') + '</div>');
-    h.push('<div class=nrow><b>为什么</b>' + (esc(state.why) || '<span class=dim>（非首帧/边界帧，帧未填 why）</span>') + '</div>');
-    h.push('<div class="nrow next"><b>↦ 下一步会发生什么</b>' + (esc(state.next) || '<span class=err>帧未填 next</span>') + '</div>');
-    h.push('<div class=nrow><b>出处</b><span class=cite>' + (esc(state.cite) || '（无）') + '</span>' +
-      '<span class="tag t-' + esc(state.tag) + '">' +
-      (state.tag === 'verified' ? '实测' : state.tag === 'demo' ? '⚠ 演示时序' : '⚠ 推演值，非实测') + '</span>' +
-      '<span class=layer>' + (state.layer === 'jvms' ? 'JVMS 概念层' : state.layer === 'os' ? 'OS 视角' : 'HotSpot 实现层') + '</span>' +
-      '<button type=button class=evjump>取证 ▸ Tab4</button></div>');
-    return h.join('');
+  // Only two inline formats. All frame text enters the DOM as text nodes.
+  function richText(value) {
+    var text = String(value || ''), node = document.createDocumentFragment();
+    var re = /`([^`\n]+)`|\*\*([^*\n]+)\*\*/g, m, last = 0;
+    while ((m = re.exec(text))) {
+      node.append(text.slice(last, m.index));
+      var item = document.createElement(m[1] ? 'code' : 'strong');
+      item.textContent = m[1] || m[2];
+      node.appendChild(item);
+      last = re.lastIndex;
+    }
+    node.append(text.slice(last));
+    return node;
+  }
+
+  function noteOf(state) {
+    function row(title, text, cls) {
+      var line = el('div', 'nrow' + (cls ? ' ' + cls : ''));
+      var label = document.createElement('b');
+      label.textContent = title;
+      line.append(label, richText(text));
+      return line;
+    }
+    var block = document.createDocumentFragment();
+    block.append(row(state.mode || '这一步', state.what), row('下一步', state.next, 'next'));
+    var extra = document.createElement('details');
+    var summary = document.createElement('summary');
+    summary.textContent = '原理与出处 · ' + (state.tag === 'verified' ? '实测' : state.tag === 'demo' ? '演示时序' : '推演') +
+      ' · ' + (state.layer === 'jvms' ? 'JVMS 概念层' : state.layer === 'os' ? 'OS 视角' : 'HotSpot 实现层');
+    extra.appendChild(summary);
+    if (state.why) extra.appendChild(row('为什么', state.why));
+    extra.appendChild(row('出处', state.cite, 'cite'));
+    block.appendChild(extra);
+    var ev = el('button', 'evjump', '查看取证 E');
+    ev.type = 'button';
+    ev.addEventListener('click', function () { if (!JVM.ui.term.drawer) JVM.ui.term.toggle(); });
+    block.appendChild(ev);
+    return block;
+  }
+
+  // A sticky header can wrap as the column shrinks. Keep the active line
+  // visible unless the reader has scrolled away since the last step.
+  var autoTop = new WeakMap();
+  function positionRow(col, reset) {
+    if (reset) col.scrollLeft = 0;
+    if (!reset && !col.clientHeight) return;
+    var limit = col.scrollHeight - col.clientHeight;
+    if (!reset && Math.abs(col.scrollTop - Math.min(autoTop.get(col) || 0, limit)) > 1) return;
+    var cur = col.querySelector('.row.cur');
+    if (!cur || !col.clientHeight) {
+      col.scrollTop = 0;
+    } else {
+      var head = col.querySelector('.colhead').offsetHeight;
+      var y = cur.offsetTop - col.scrollTop;
+      if (reset || y < head || y + cur.offsetHeight > col.clientHeight) {
+        col.scrollTop = cur.offsetTop - Math.max(head, col.clientHeight / 2);
+      }
+    }
+    autoTop.set(col, col.scrollTop);
   }
 
   JVM.ui = JVM.ui || {};
@@ -231,6 +288,13 @@
       this.cols.appendChild(this.javaCol);
       this.cols.appendChild(this.byteCol);
       els.code.appendChild(this.cols);
+      if (window.ResizeObserver) {
+        this.observer = new ResizeObserver(function (entries) {
+          entries.forEach(function (entry) { positionRow(entry.target, false); });
+        });
+        this.observer.observe(this.javaCol);
+        this.observer.observe(this.byteCol);
+      }
     },
 
     render: function (state, prev) {
@@ -253,7 +317,7 @@
           var t = JVM.statusHelpers.curThread(state);
           var f = t && t.frames ? t.frames[t.frames.length - 1 - idx] : null;
           if (!f) return;
-          JVM.ui.jvm.openFrames[t.tid + '#' + f.klass + '.' + f.method] = true;
+          JVM.ui.jvm.openFrames[t.tid + '#' + f.klass + '.' + f.method + '#' + (t.frames.length - 1 - idx)] = true;
           JVM.ui.jvm.focusTid = t.tid;
           JVM.ui.tabs.show('jvm');
           JVM.ui.jvm.render(state, null);
@@ -263,15 +327,16 @@
       this.javaCol.innerHTML = colHead(r, 'left') + (jp ? jumpLine(jp) : '') + javaRows(state, r);
       this.byteCol.innerHTML = colHead(r, 'right') + byteRows(state, r);
       this.cols.className = 'codelayout-2col' + (this.mode === 'java' ? ' only-java' : this.mode === 'byte' ? ' only-byte' : '');
-      this.noteEl.innerHTML = noteOf(state, r);
-      var ev = this.noteEl.querySelector('.evjump');
-      if (ev) ev.addEventListener('click', function () {
-        JVM.ui.tabs.show('term');
-        if (!JVM.ui.term.drawer) JVM.ui.term.toggle();
-      });
+      if (this.noteNo !== state.no) {
+        var expanded = this.noteEl.querySelector('details[open]');
+        this.noteEl.replaceChildren(noteOf(state));
+        this.noteEl.querySelector('details').open = !!expanded;
+        this.noteEl.scrollTop = 0;
+        this.noteNo = state.no;
+      }
       if (!prev || prev.no !== state.no) {
-        var cur = this.javaCol.querySelector('.row.cur') || this.byteCol.querySelector('.row.cur');
-        if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'center' });
+        positionRow(this.javaCol, true);
+        positionRow(this.byteCol, true);
       }
     }
   };
@@ -283,7 +348,7 @@
   }
   function colHead(r, side) {
     if (side === 'left') {
-      var L = r.lang === 'c' ? 'C 源码 ' : r.lang === 'library' ? '库（无 .java）' : 'Java 源码';
+      var L = r.lang === 'symbol' ? '函数符号' : r.lang === 'c' ? 'C 源码 ' : r.lang === 'library' ? '库（无 .java）' : 'Java 源码';
       return '<div class=colhead>' + esc(L) + ' <em>' + esc(r.file || r.cls || '—') + (r.line ? ' 第 ' + r.line + ' 行' : '') + '</em></div>';
     }
     return '<div class=colhead>字节码 <em>' + esc(r.cls || '—') + (r.method ? ' · ' + esc(shortM(r.method)) : '') +

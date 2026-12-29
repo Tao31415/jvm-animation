@@ -1,6 +1,6 @@
 // 阶段 s4-load（18 帧 / 步 280–297）：<clinit> 里的 System.loadLibrary("jnidemo") → java.lang.System.loadLibrary
-// 的 5 条真实字节码 → Runtime.loadLibrary0（native）→ JVM_LoadLibrary → os::dll_load → dlopen：
-// openat + 三段 mmap（strace 实测 seq 473–479）→ 重定位 → JNI_OnLoad 返回 0x00010008 → FindClass 验签。
+// 的 5 条真实字节码 → Runtime.loadLibrary0 → NativeLibraries.load→ JVM_LoadLibrary → os::dll_load → dlopen：
+// openat + 三段 mmap（strace 实测 seq 473–479）→ 重定位 → JNI_OnLoad 返回 0x00010008 → JDK 检查 JNI 版本。
 // 数据出处：sources.js（JniDemo <clinit>/java.lang.System loadLibrary 的 javap 表）、facts.so（readelf/nm 实测）、
 // facts.jniTable（jni.h 数出来的下标）、facts.proc.maps 的 libjnidemo.so 五行、facts.syscallSeq.jni（strace）。
 // 规则 F1：帧 N 指向"即将执行"的那一条，本帧各面板画它执行之前；副作用一律打在 N+1。
@@ -11,7 +11,7 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var H = JVM.HEAP;
   var A = JVM.heapAddr;
   var F = JVM.FACTS || {};
@@ -70,7 +70,7 @@
          { idx: 337, kind: 'Methodref', text: 'java/lang/Runtime.getRuntime:()Ljava/lang/Runtime;', state: 'resolved' },
          { idx: 357, kind: 'Methodref', text: 'java/lang/Runtime.loadLibrary0:(Ljava/lang/Class;Ljava/lang/String;)V', state: 'unresolved' }] };
   var K_RUNTIME = { name: 'java/lang/Runtime', methods: [
-    { name: 'loadLibrary0', desc: '(Ljava/lang/Class;Ljava/lang/String;)V', flags: 'ACC_PRIVATE ACC_NATIVE', codeLen: null }] };
+    { name: 'loadLibrary0', desc: '(Ljava/lang/Class;Ljava/lang/String;)V', flags: 'package-private' }] };
   var CLASSES = R.classes.concat([K_JNIDEMO, K_SYSTEM, K_RUNTIME]);
 
   // ── 线程：主线程（JavaThread）+ 上游 018-meminit 建好的 6 条 VM/GC 线程，锚点整张端上 ──
@@ -189,7 +189,7 @@
            [O('Runtime@0x…', 'Ljava/lang/Runtime;'), O('Class<JniDemo>@…（getCallerClass 的结果）', 'Ljava/lang/Class;')], null)],
         { pc: { thread: 'main', klass: 'java/lang/System', method: 'loadLibrary', bci: 6, kind: 'java', cpRef: null } }) ] },
       what: '`3: invokestatic #101` 的效果：getCallerClass 压回一个 Class 对象 —— 栈上两格。现在站在 `6: aload_0`（把 libname 再压上，凑第三个参数）。',
-      why: 'getCallerClass 是 intrinsics，但动画按"它返回调用者的 Class"讲：栈帧里那个 Class 就是方法区里 JniDemo 的镜像（堆上 Class@0x1000 那一格是同类对象的画法）。JDK 用它做"谁在 loadLibrary"的权限判定 —— 传进来的 callerClass 一路带到 ClassLoader.loadLibrary0。',
+      why: 'getCallerClass 是 intrinsics，但动画按"它返回调用者的 Class"讲：栈帧里那个 Class 就是方法区里 JniDemo 的镜像（图中仅展示 Object 的同类镜像）。JDK 用它做"谁在 loadLibrary"的权限判定 —— 传进来的 callerClass 一路带到 ClassLoader.loadLibrary0。',
       next: 'bci 7 的 invokevirtual 一次吞掉三格（max_stack=3 正好用满）。',
       cite: 'sources.js System.loadLibrary.instrs bci 6 + cp #101 Methodref getCallerClass；JVMS §2.11.1（栈格与 max_stack）'
     },
@@ -204,8 +204,8 @@
            [O('Runtime@0x…（接收者）', 'Ljava/lang/Runtime;'), O('Class<JniDemo>@…（调用者的 Class）', 'Ljava/lang/Class;'),
             O('String "jnidemo"@0x1100', 'Ljava/lang/String;')], '#357')])] },
       what: '三格凑齐（接收者 + 两个实参 = 3，正好等于 max_stack=3），即将执行 `7: invokevirtual #357 // Runtime.loadLibrary0:(Ljava/lang/Class;Ljava/lang/String;)V`。',
-      why: 'invokevirtual 弹 3 格、压 0（返回 void）。Runtime.loadLibrary0 在 javap 里是 `ACC_PRIVATE ACC_NATIVE`：方法表里同样没有 Code 属性 —— 与 nativeAdd 完全同一种形状，S4 要讲的"没有 Code 怎么办"从这里就开始了，只是它绑的是 libjvm 里的 C++ 函数。',
-      next: '下一帧跨进 JVM_LoadLibrary：Java 口径到此为止。',
+      why: 'Runtime.loadLibrary0 是 Java 方法。调用链经 ClassLoader 和 NativeLibraries 才进入本地加载函数。',
+      next: '展开查看库名如何变成操作系统可加载的文件。',
       cite: 'sources.js System.loadLibrary.instrs bci 7 + java.lang.System.cp #357 Methodref loadLibrary0；JVMS §6.5 invokevirtual、§4.7.3',
       evidence: { cmd: 'javap -c -p java.lang.System | sed -n "/loadLibrary/,/^$/p"', out: [
         '  public static void loadLibrary(java.lang.String);', '       0: invokestatic  #337  // Runtime.getRuntime',
@@ -216,9 +216,9 @@
     // ── 287：JDK 自己的 native 方法 ────────────────────────────────────────
     {
       scene: 'jni', phase: 's4-load', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
-      src: { kind: 'native', cls: 'java/lang/Runtime', method: 'loadLibrary0', note: 'JVM_LoadLibrary@libjvm.so' },
-      pc: { thread: 'main', klass: 'java/lang/Runtime', method: 'loadLibrary0', bci: null, kind: 'native',
-            sym: 'Java_java_lang_Runtime_loadLibrary0 → JVM_LoadLibrary@libjvm.so', frozen: true },
+      src: { kind: 'native', symbolOnly: true, cls: 'java/lang/Runtime', method: 'loadLibrary0', note: 'Runtime.loadLibrary0 → ClassLoader.loadLibrary → NativeLibraries.load' },
+      pc: { thread: 'main', klass: 'jdk/internal/loader/NativeLibraries', method: 'load', bci: null, kind: 'native',
+            sym: 'Java_jdk_internal_loader_NativeLibraries_load → JVM_LoadLibrary@libjvm.so', frozen: true },
       currentThread: 'main',
       threads: { upsert: [mainT(null, null, null, [
         fr('JniDemo', '<clinit>', 2, [], [O('String "jnidemo"@0x1100', 'Ljava/lang/String;')], '#37'),
@@ -226,20 +226,20 @@
            [O('Runtime@0x…', 'Ljava/lang/Runtime;'), O('Class<JniDemo>@…（调用者的 Class）', 'Ljava/lang/Class;'),
             O('String "jnidemo"@0x1100', 'Ljava/lang/String;')], '#357')],
         { state: 'NATIVE', jniState: 'native',
-          pc: { thread: 'main', klass: 'java/lang/Runtime', method: 'loadLibrary0', bci: null, kind: 'native',
+          pc: { thread: 'main', klass: 'jdk/internal/loader/NativeLibraries', method: 'load', bci: null, kind: 'native',
                 sym: 'JVM_LoadLibrary@libjvm.so', frozen: true },
           nativeFrames: [{ sym: 'JVM_LoadLibrary', lib: 'libjvm.so', off: 0x006a10a0 },
-                         { sym: 'Java_java_lang_Runtime_loadLibrary0', lib: 'libjvm.so', off: 0x00712c30 }] }) ] },
-      what: '第一次跨 native：Java 帧冻结在 loadLibrary 的 bci 7，libjvm 里的 JNI 桩接住两个参数（env 与那个 jstring），转手交给 `JVM_LoadLibrary(JNIEnv* env, jstring jname)`。',
-      why: '这一步还没到 JNI_OnLoad，但记账方式已经换了整套：解释器的 PC 不再变化（停在 bci 7），C++ 侧的调用帧另起一个本地方法栈。libjvm 内部的符号偏移没进 facts（只烘了 .so 的 nm 表），所以 off 是示意值 —— 本帧整条标 inferred。（第三个参数 `jboolean is_unsafe_anon` 是 JDK 22 的匿名模块加载（JEP 451/476）才加的，JDK 17 的签名里没有人家什么位置。）',
-      next: 'CHECK_JNI_PENDING_EXCEPTION + 名字先要过一遍映射：libjnidemo.so。',
-      cite: 'jvm.cpp 的 JVM_ENTRY(void, JVM_LoadLibrary(JNIEnv* env, jstring jname))（JDK 17 两参数版）；runtime/reflectOopDesc 的 JNI 桩（inferred，未取 libjvm 符号表）'
+                         { sym: 'Java_jdk_internal_loader_NativeLibraries_load', lib: 'libjava.so' }] }) ] },
+      what: 'Runtime.loadLibrary0 把加载请求交给 ClassLoader 与 NativeLibraries。这里合并中间 Java 帧，保留 System.loadLibrary 的 BCI 7 作为调用点。',
+      why: 'NativeLibraries.load 是 JNI 入口。选好文件路径后，JDK 的本地代码才会请求 JVM_LoadLibrary，最终由系统动态链接器映射库。',
+      next: '回看库名如何映射为 libjnidemo.so。',
+      cite: 'OpenJDK 17 · Runtime.java、ClassLoader.java、NativeLibraries.java 与 libjava/NativeLibraries.c'
     },
     // ── 288：库名映射 ──────────────────────────────────────────────────────
     {
       scene: 'jni', phase: 's4-load', tag: 'inferred', layer: 'hotspot', focus: 'maps',
       src: { kind: 'cpp', cls: 'os_linux.cpp', note: 'os::dll_load：拼全路径逐个试' },
-      pc: { thread: 'main', klass: 'java/lang/Runtime', method: 'loadLibrary0', bci: null, kind: 'native',
+      pc: { thread: 'main', klass: 'jdk/internal/loader/NativeLibraries', method: 'load', bci: null, kind: 'native',
             sym: 'os::dll_load@libjvm.so', frozen: true },
       what: '名字在这一步被换掉：`jnidemo` → **`libjnidemo.so`**（前缀 lib、后缀 .so 是平台约定，`mapLibraryName` 拼的），然后按 caller 的 ClassLoader 已经加载过的表去重、再逐个候选目录拼绝对路径：`-Djava.library.path=/tmp/jvm-facts` → `$JAVA_HOME/lib/amd64` → 系统路径。',
       why: '"找不到库"这件事发生在 C 侧（dlopen 返回 NULL），报错却发生在 Java 侧（UnsatisfiedLinkError）—— 两侧口径都得画得出，不然会以为 Java 认识 .so 这个名字。实测的库路径见 facts.so.path。',
@@ -253,7 +253,7 @@
     {
       scene: 'jni', phase: 's4-load', tag: 'verified', layer: 'os', focus: 'maps',
       src: { kind: 'os', cls: null, note: 'dlopen → openat("/tmp/jvm-facts/libjnidemo.so")' },
-      pc: { thread: 'main', klass: 'java/lang/Runtime', method: 'loadLibrary0', bci: null, kind: 'native',
+      pc: { thread: 'main', klass: 'jdk/internal/loader/NativeLibraries', method: 'load', bci: null, kind: 'native',
             sym: '_dl_map_object / openat@libc.so.6', frozen: true },
       what: 'glibc 的 dlopen 先 `openat(AT_FDCWD, "/tmp/jvm-facts/libjnidemo.so", O_RDONLY)` 拿到 fd 4，紧接着又开一次（O_CLOEXEC）读 ELF 头 —— 15688 字节的文件、11 个 program header、4 个 PT_LOAD。',
       why: '这一帧开始进入"OS 眼里的加载"：JVM 只是提了个名字，路径解析、页对齐、权限设置全在内核和 ld.so 手里。strace 的 seq 号可以直接复算（facts.syscallSeq.jni），所以下面的 seq 都是实测。',
@@ -267,7 +267,7 @@
     {
       scene: 'jni', phase: 's4-load', tag: 'verified', layer: 'os', focus: 'maps',
       src: { kind: 'os', cls: null, note: 'readelf -lW：4 个 PT_LOAD' },
-      pc: { thread: 'main', klass: 'java/lang/Runtime', method: 'loadLibrary0', bci: null, kind: 'native',
+      pc: { thread: 'main', klass: 'jdk/internal/loader/NativeLibraries', method: 'load', bci: null, kind: 'native',
             sym: '_dl_map_object_from_memory@libc.so.6', frozen: true },
       arc: { from: 'libjvm.so', to: 'libjnidemo.so', label: 'dlopen("libjnidemo.so")' },
       what: 'readelf -lW 的四个 PT_LOAD 就是待会儿的映射计划：`R 0x0+0x5f0` / `R E 0x1000+0x341` / `R 0x2000+0x13c` / `RW file 0x2df8 mem 0x3df8+0x230`（memsz 比 filesz 多 24B —— 那正是 .bss）。',
@@ -280,7 +280,7 @@
     {
       scene: 'jni', phase: 's4-load', tag: 'verified', layer: 'os', focus: 'maps', mapsWindow: 'focus',
       src: { kind: 'os', cls: null, note: 'mmap(NULL,16424,PROT_READ) + mprotect RELRO' },
-      pc: { thread: 'main', klass: 'java/lang/Runtime', method: 'loadLibrary0', bci: null, kind: 'native',
+      pc: { thread: 'main', klass: 'jdk/internal/loader/NativeLibraries', method: 'load', bci: null, kind: 'native',
             sym: 'mmap@libc.so.6', frozen: true },
       currentThread: 'main',
       maps: { upsert: [SO_RO], highlight: 'libjnidemo.so' },
@@ -299,7 +299,7 @@
     {
       scene: 'jni', phase: 's4-load', tag: 'verified', layer: 'os', focus: 'maps', mapsWindow: 'focus',
       src: { kind: 'os', cls: null, note: 'mmap(…,PROT_READ|PROT_EXEC,off 0x1000)' },
-      pc: { thread: 'main', klass: 'java/lang/Runtime', method: 'loadLibrary0', bci: null, kind: 'native',
+      pc: { thread: 'main', klass: 'jdk/internal/loader/NativeLibraries', method: 'load', bci: null, kind: 'native',
             sym: 'mmap@libc.so.6', frozen: true },
       maps: { upsert: [SO_RX], highlight: 'libjnidemo.so' },
       what: '第二段 `r-xp`（4KB，file 偏移 0x1000）：`.text` 就住在这里 —— 实测 0x1060 起 724 字节，四个导出函数全在里面。',
@@ -315,11 +315,11 @@
     {
       scene: 'jni', phase: 's4-load', tag: 'verified', layer: 'os', focus: 'maps', mapsWindow: 'focus',
       src: { kind: 'os', cls: null, note: 'mmap(…,PROT_READ|PROT_WRITE,off 0x2000,8192)' },
-      pc: { thread: 'main', klass: 'java/lang/Runtime', method: 'loadLibrary0', bci: null, kind: 'native',
+      pc: { thread: 'main', klass: 'jdk/internal/loader/NativeLibraries', method: 'load', bci: null, kind: 'native',
             sym: 'mmap@libc.so.6', frozen: true },
       maps: { upsert: [SO_RW], highlight: 'libjnidemo.so' },
-      what: '第三段 `rw-p`（8192 起映射，file 偏移 0x2000）：可写页里 `.data` 8B + `.bss` 24B —— 但**源文件那两个 static 全在 .bss**（`g_vm` 8B + `g_calls` 4B + 对齐余量），`.data` 那 8B 一个源文件变量都不装：jnidemo.c:4–5 两个声明都没有初值，按 C 的存储期规则零初始化对象归 .bss，`.data` 里是编译单元自带的东西（crtbegin 的 `__dso_handle` 一类，本轮 facts 只烘了 .dynsym 那 10 项、没烘 .symtab，所以这一格属静态阅读而非实测）—— 三段映射到齐，Tab2 里 libjnidemo.so 的三个格子都亮了。',
-      why: '实测 maps 里这个 .so 其实占了五行（r--p×3 / r-xp×1 / rw-p×1）：同一个 4KB 页会因权限切分被拆成相邻行。面板按 name+perm 只能各留一条代表，所以画成三段 —— 这是显示口径的简化，V6 回查用的 name/perm 都是实测行里的原值。',
+      what: 'libjnidemo.so 的可写段已经映射。.data 占 8 B，.bss 占 24 B。未显式初始化的 g_vm 和 g_calls 在本次构建中使用零初始化存储。',
+      why: '采样中该库在 maps 有五行。面板按名称与权限合并，展示 r--p、r-xp、rw-p 三种代表段。不同工具链的节大小和具体偏移可能变化。',
       next: '映射齐了，但符号地址还是"文件里的偏移"：要做重定位。',
       cite: 'facts.proc.maps（libjnidemo.so 五行实测：r--p@0、r-xp@4096、r--p@8192×2、rw-p@12288，各 4K）+ facts.so.segments 第四段 memsz-filesz=24',
       evidence: { cmd: "cat /proc/<pid>/maps | grep jnidemo", out: (F.proc && F.proc.maps || []).filter(function (m) {
@@ -332,11 +332,11 @@
     {
       scene: 'jni', phase: 's4-load', tag: 'verified', layer: 'os', focus: 'maps',
       src: { kind: 'os', cls: null, note: 'ld.so 按 .rela.dyn 做重定位' },
-      pc: { thread: 'main', klass: 'java/lang/Runtime', method: 'loadLibrary0', bci: null, kind: 'native',
+      pc: { thread: 'main', klass: 'jdk/internal/loader/NativeLibraries', method: 'load', bci: null, kind: 'native',
             sym: '_dl_relocate_object@libc.so.6', frozen: true },
       what: '重定位跑完：`.rela.dyn` 的 7 项（168B/24）与 `.rela.plt` 的 1 项把"文件里的相对地址"改写成"映射基址 + 偏移"，动态符号表里四个导出函数因此各有一个能跳的地址。',
       why: 'ET_DYN（PIE）类型的 .so 没有固定装载地址 —— `nm` 给的 0x1119/0x1159/0x1188 都是**段内偏移**，真地址要加基址。这就是为什么 entry_point 这类字段在帧里一律写成 `libjnidemo.so+0x…` 而不是绝对地址（ASLR 每次跑都不同，见设计文档 §十 风险表）。',
-      next: 'dlopen 的最后一步：查导出符号 JNI_OnLoad，查到就调。',
+      next: 'dlopen 返回库句柄。JDK 再查找可选的 JNI_OnLoad。',
       cite: 'facts.so（elfClass=ELF64、type=DYN、entryPoint=0x0、shdrCount=29、.rela.dyn size 168 / .rela.plt size 24）+ facts.so.dynsyms 的 value/size',
       evidence: { cmd: 'nm -D --defined-only libjnidemo.so', out: (SO.symbols || []).map(function (s) {
         return (s.value < 0x10 ? '000000000000000' : '00000000000000') + s.value.toString(16) + ' T ' + s.name;
@@ -345,7 +345,7 @@
     // ── 295：JNI_OnLoad 被调 ───────────────────────────────────────────────
     {
       scene: 'jni', phase: 's4-load', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
-      src: { kind: 'native', cls: 'jnidemo.c', method: 'JNI_OnLoad', note: 'dlopen 查找并调用导出符号' },
+      src: { kind: 'native', cls: 'jnidemo.c', method: 'JNI_OnLoad', note: 'JDK NativeLibraries 查找并调用导出符号' },
       pc: { thread: 'main', klass: null, method: 'JNI_OnLoad', bci: null, kind: 'native',
             sym: symAt('JNI_OnLoad'), env: null, frozen: true },
       currentThread: 'main',
@@ -359,12 +359,12 @@
                 sym: symAt('JNI_OnLoad'), frozen: true },
           nativeFrames: [{ sym: 'JNI_OnLoad', lib: 'libjnidemo.so', off: SYM.JNI_OnLoad ? SYM.JNI_OnLoad.value : 0x1119 },
                          { sym: 'os::dll_load', lib: 'libjvm.so', off: 0x008a3f20 },
-                         { sym: 'JVM_LoadLibrary', lib: 'libjvm.so', off: 0x006a10a0 }] }) ] },
+                         { sym: 'NativeLibraries_load', lib: 'libjava.so' }] }) ] },
       maps: { highlight: 'libjnidemo.so' },
-      what: '`dlopen` 在返回前查导出符号 `JNI_OnLoad`（实测偏移 0x1119、大小 34 字节）并调用它：第一个实参是 **JavaVM\\***，第二个 reserved。',
-      why: '这是 .so 与 VM 的唯一一次"我上线了"握手：整个进程只调一次，注册式绑定（RegisterNatives）只有在这里才有地方做。nativeFrames 这一帧有三层 —— Java 侧的两个栈帧还冻在下面，本地方法栈却已经叠了三层，Tab3 两栏同时涨。',
+      what: '拿到库句柄后，JDK 的 NativeLibraries 本地加载逻辑查找 JNI_OnLoad。示例库导出了这个钩子，所以 JDK 调用它。',
+      why: 'JNI_OnLoad 可选，库可在其中注册方法。RegisterNatives 也可在其他持有有效 JNIEnv 和目标类的调用位置使用。',
       next: 'C 侧把 vm 存进 g_vm，然后 return JNI_VERSION_1_8。',
-      cite: 'os_linux.cpp 的 os::dll_load：dlopen 之后 dll_lookup("JNI_OnLoad") 命中就调它（静态阅读；jni.cpp 的 initialize_vm_lib 是 JNI 快速取字段那条路，不是这里的调用点）；facts.so.dynsyms（nm -D：JNI_OnLoad value=0x1119 size=34）；libjvm 侧 off 属示意（inferred）'
+      cite: 'OpenJDK 17 · libjava/NativeLibraries.c · JNI Invocation API · JNI_OnLoad'
     },
     // ── 296：返回版本号 ────────────────────────────────────────────────────
     {
@@ -383,14 +383,14 @@
                 sym: symAt('JNI_OnLoad') + ' ret', ret: 'eax=0x00010008', frozen: true },
           nativeFrames: [{ sym: 'JNI_OnLoad (return)', lib: 'libjnidemo.so', off: SYM.JNI_OnLoad ? SYM.JNI_OnLoad.value : 0x1119 },
                          { sym: 'os::dll_load', lib: 'libjvm.so', off: 0x008a3f20 },
-                         { sym: 'JVM_LoadLibrary', lib: 'libjvm.so', off: 0x006a10a0 }] }) ] },
+                         { sym: 'NativeLibraries_load', lib: 'libjava.so' }] }) ] },
       what: 'g_vm = vm 存进 **.bss**（jnidemo.c:4 那个无初值的 static 指针，见 293 帧）后 `return JNI_VERSION_1_8` —— eax = **0x00010008**。VM 拿它与自己支持的上限比：低于下限就 dlclose 回滚并报 UnsatisfiedLinkError。',
       why: '0x00010008 不是"版本号 1.8"的十进制，而是 (major<<16)|minor = 1<<16 | 8。jni.h 里那七个常量（1_1/1_2/1_4/1_6/1_8/9/10）是 extract-jni.mjs 从 #define 原样烘进 facts 的，所以这一帧的数字可复算。',
-      next: '版本谈妥，VM 用 env->FindClass（函数表第 ' + n('FindClass') + ' 项）验一遍调用者类。',
+      next: 'JDK 检查钩子返回的 JNI 版本，加载成功后返回 Java。',
       cite: 'facts.jniTable.jniVersionConsts（JNI_VERSION_1_8=0x00010008，jni.h:1979 实测行）+ jnidemo.c:9（sources.js）',
       evidence: { cmd: 'grep -n JNI_VERSION jni.h', out: (F.jniTable && F.jniTable.jniVersionDefines || []).slice(0, 7) }
     },
-    // ── 297：FindClass 验签 + 回到 Java ────────────────────────────────────
+    // ── 297：JDK 检查 JNI 版本 + 回到 Java ────────────────────────────────────
     {
       scene: 'jni', phase: 's4-load', tag: 'inferred', layer: 'jvms', focus: 'jvm',
       src: { kind: 'byte', cls: 'JniDemo', method: '<clinit>', bci: 5, expect: 'return' },
@@ -398,10 +398,10 @@
       currentThread: 'main',
       threads: { upsert: [mainT('JniDemo', '<clinit>', 5, [fr('JniDemo', '<clinit>', 5, [], [], null)])] },
       mt: { classes: [{ name: 'JniDemo', cp: [{ idx: 37, kind: 'Methodref', text: 'java/lang/System.loadLibrary:(Ljava/lang/String;)V', state: 'resolved' }] }] },
-      what: '握手到此结束（"验签"是 JNI 的约定用法而非必然：要绑实现就在 JNI_OnLoad 里 `functions[' + n('FindClass') + ']` FindClass("JniDemo") 再 RegisterNatives —— 本 .so 两样都没干）。一路返回：loadLibrary 的 `10: return`、<clinit> 的 `5: return` —— 本帧 PC 停在 <clinit> 的 return 之前，操作数栈已空。',
-      why: '"没干"是可证的：facts.so.undefinedSymbols 只有 5 个 glibc 符号（__stack_chk_fail/__cxa_finalize/__gmon_start__/两个 _ITM_*），没有任何 JNI 函数被链接进来 —— 因为 JNIEnv 的调用一律走函数表、不产生链接符号。表索引全部实测：GetVersion=' + n('GetVersion') + '、FindClass=' + n('FindClass') + '、ThrowNew=' + n('ThrowNew') + '。invokestatic 返回 void，所以栈深 1→0；三层返回并成一帧。',
+      what: '本例的 JNI_OnLoad 保存 JavaVM 并返回支持的版本。System.loadLibrary 已返回，JniDemo 的类初始化方法即将 return。',
+      why: '本例没有调用 RegisterNatives，也没有在加载时查找两个业务函数。接下来先预览查找规则。',
       next: '阶段 s4-bind：<clinit> 弹栈，main 即将按下第一条 —— 但两个 native 方法还没有 entry_point。',
-      cite: 'facts.jniTable.byName（GetVersion=4 / FindClass=6 / ThrowNew=14 实测下标）+ facts.so.undefinedSymbols（nm -D --undefined-only 实测 5 项）；sources.js <clinit> bci 5 = return；JVMS §5.5 类初始化'
+      cite: 'jnidemo.c JNI_OnLoad · NativeLibraries.c · JniDemo.<clinit>'
     }
   );
 })();

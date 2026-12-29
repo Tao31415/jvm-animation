@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// jvm-animation/tools/extract-facts.mjs
+// tools/extract-facts.mjs
 // GENERATED inputs for js/data/facts.js — the *runtime* half of the evidence.
 //
-//   node jvm-animation/tools/extract-facts.mjs
+//   node tools/extract-facts.mjs
 //
 // Seven stages, each one `wsl.exe … -- bash -s` call:
 //   1 env + javac the four target programs + gcc libjnidemo.so

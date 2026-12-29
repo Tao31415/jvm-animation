@@ -11,7 +11,7 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var F = JVM.FACTS || {};
   var W = (F.threads && F.threads.multiWorkersFromThrLog) || [];
   var H = JVM.HEAP;
@@ -78,7 +78,7 @@
       frames: frames, nativeFrames: [] };
   }
   var OBJS = R.objs.concat([
-    { addr: A(0x80), cls: 'java/lang/Object', size: 16, gen: 'old', layout: [
+    { addr: JVM.oldAddr(0x80), cls: 'java/lang/Object', size: 16, gen: 'old', layout: [
       { off: 0, sz: 8, name: 'markWord', val: '0x0000000000000001（unlocked）' },
       { off: 8, sz: 4, name: 'compressed klass', val: '0x00000d68（jol 实测 java.lang.Object 的 klass id）' },
       { off: 12, sz: 4, name: 'padding', val: '—' } ] },

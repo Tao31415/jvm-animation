@@ -83,3 +83,14 @@
 #note .evjump { float: right; font: inherit; font-size: 10px; background: none; border: 1px solid var(--line); border-radius: 2px; color: var(--accent); cursor: pointer; }
 .tag-inferred { color: #e3b341; }
 .tag-demo { color: var(--demo); }
+
+.codelayout-2col .col { position: relative; }
+.row.note-line, .row.nosrc, .row.head, .row.jump, .colhead {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: 6px;
+}
+.colhead, .crumb .cfile, .crumb .clabel, .colswitch .cslug { color: var(--fg-1); font-size: 11px; }
+.colswitch .btn.mini { font-size: 11px; white-space: nowrap; }
+#note details > summary { display: list-item; }
+#note .evjump { float: none; margin: 4px 0 0; font-size: 11px; }

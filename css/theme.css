@@ -4,7 +4,7 @@
   --bg-2: #21262d;
   --line: #30363d;
   --fg-0: #e6edf3;
-  --fg-1: #8b949e;
+  --fg-1: #aab6c4;
   --accent: #58a6ff;
   --hl: #e3b341;
   --hl-bg: rgba(227, 179, 65, .10);
@@ -19,11 +19,11 @@
   --mono: ui-monospace, "Cascadia Mono", Consolas, "Sarasa Mono SC", "Noto Sans Mono CJK SC", monospace;
 
   /* spec:ui §二 字号档：代码 / 字节码（比 Java 列再小 0.5px）/ 面板 / 顶栏 / 标尺 */
-  --fs-code: 12.5px;
-  --fs-byte: 12px;
-  --fs-panel: 11.5px;
+  --fs-code: 13px;
+  --fs-byte: 12.5px;
+  --fs-panel: 12px;
   --fs-bar: 12px;
-  --fs-ruler: 10px;
+  --fs-ruler: 11px;
 
   /* 内存类别底色：同一块内存在 Tab1/Tab2/Tab3 三栏必须同色（堆与 Code 的填充色目前各面板写死裸 rgba，故这里只留被引用的三个 token） */
   --meta-bg: rgba(142, 68, 189, .16);

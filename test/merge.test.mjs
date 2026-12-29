@@ -1,4 +1,4 @@
-// merge.js / statusline.js 的单元测试。跑法：node --test jvm-animation/test/merge.test.mjs
+// merge.js / statusline.js 的单元测试。跑法：node --test test/merge.test.mjs
 //
 // 帧对象一律内联手搓：测试不依赖 sources.js / facts.js，那两个文件缺席时也必须能跑。
 

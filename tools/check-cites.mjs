@@ -1,5 +1,5 @@
 // 规范章节号体检：抓"引用了一个不存在的节号"这类错误（评审 RC-3，约 55 条 MAJOR 的主力）。
-// 用法：node jvm-animation/tools/check-cites.mjs [--all]   （--all 连"没标书名、按 JVMS 处理"的也逐条打出来）
+// 用法：node tools/check-cites.mjs [--all]   （--all 连"没标书名、按 JVMS 处理"的也逐条打出来）
 //
 // 判据来源（2026-09-21 逐条从官方目录抄录，别凭记忆改）：
 //   JVMS  = docs.oracle.com/javase/specs/jvms/se17/html/ 的目录（第 2/3/4/5/6 章全部小节）

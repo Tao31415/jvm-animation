@@ -10,7 +10,7 @@
   var S = JVM.STEPS;
   var R0 = JVM.READY;
   var R = { threads: R0.threads, classes: R0.classes, bars: R0.bars,
-            objs: JVM.BASE_OBJS, mappings: JVM.SEGS.ready };
+            objs: JVM.APP_OBJS, mappings: JVM.SEGS.ready };
   var F = JVM.FACTS || {};
   var W = (F.threads && F.threads.multiWorkersFromThrLog) || [];
   var H = JVM.HEAP;
@@ -32,7 +32,7 @@
   var MONITOR = '0x00007efb88050402';
   var MARK_FAT_FREE = MONITOR + '（fat：低 2 位 10，高位 = ObjectMonitor*；_owner=0，等 deflation 才缩回薄锁）';
   var OBJS = R.objs.concat([
-    { addr: A(0x80), cls: 'java/lang/Object', size: 16, gen: 'old', layout: [
+    { addr: JVM.oldAddr(0x80), cls: 'java/lang/Object', size: 16, gen: 'old', layout: [
       { off: 0, sz: 8, name: 'markWord', val: MARK_FAT_FREE },
       { off: 8, sz: 4, name: 'compressed klass', val: '0x00000d68（jol 实测 java.lang.Object 的 klass id）' },
       { off: 12, sz: 4, name: 'padding', val: '—' } ] },
@@ -50,7 +50,7 @@
       cp: [{ idx: 23, kind: 'Methodref', text: '#11.#24 // java/lang/Thread.join:()V', state: 'resolved' },
            { idx: 26, kind: 'Fieldref', text: '#27.#28 // java/lang/System.out:Ljava/io/PrintStream;', state: 'resolved' },
            { idx: 32, kind: 'Fieldref', text: '#33.#34 // Multi.counter:I', state: 'resolved', value: '5（w1 三轮已完；w2 正在第三轮里，写完就是 6）' },
-           { idx: 44, kind: 'Fieldref', text: '#33.#45 // Multi.LOCK:Ljava/lang/Object;', state: 'resolved', value: 'Object@0x80' }] },
+           { idx: 44, kind: 'Fieldref', text: '#33.#45 // Multi.LOCK:Ljava/lang/Object;', state: 'resolved', value: 'Object@0x100080' }] },
     { name: 'Multi$$Lambda$14/0x00007f2c3c004400', flags: 'ACC_FINAL', generated: true, superName: 'java/lang/Object',
       interfaces: ['java/lang/Runnable'], methods: [{ name: 'run', desc: '()V', flags: 'ACC_PUBLIC', codeLen: null }] }]);
   var THR = { name: 'java/lang/Thread', cpCount: 610, classBytes: 16418, flags: 'ACC_PUBLIC',
@@ -99,12 +99,12 @@
       pc: { thread: tid, klass: 'Multi', method: 'lambda$main$0', bci: bci, kind: 'java' },
       frames: [{ klass: 'Multi', method: 'lambda$main$0', bci: bci,
         locals: [{ slot: 0, name: 'i', sig: 'I', val: String(iv) },
-                 { slot: 1, name: 'lockref', sig: 'Ljava/lang/Object;', val: 'Object@0x80' }],
+                 { slot: 1, name: 'lockref', sig: 'Ljava/lang/Object;', val: 'Object@0x100080' }],
         operands: operands, cpRef: monitored ? '#44' : null, monitored: !!monitored }],
       nativeFrames: [] };
   }
   function NV(v) { return { val: String(v), sig: 'I' }; }
-  var LCK = { val: 'Object@0x80', sig: 'Ljava/lang/Object;' };
+  var LCK = { val: 'Object@0x100080', sig: 'Ljava/lang/Object;' };
   function MB(bci, expect) { return { kind: 'byte', cls: 'Multi', method: 'main', bci: bci, expect: expect }; }
   // ⚠ java.lang.Thread 里有三个 join 重载，而 methodOf 是先匹配"名字前缀"的：key 顺序里 join:(J)V 在最前，
   // 所以 src.method 必须写完整 key（join:()V / join:(J)V），否则 verify 与面板都会解析到 (J)V 那张表。
@@ -215,7 +215,7 @@
     // ── 272 Object.wait：main 进 WAITING，栈定格 ──
     {
       scene: 'multi', phase: 's3-join', tag: 'inferred', layer: 'hotspot', focus: 'jvm',
-      src: { kind: 'native', cls: 'java.lang.Object', method: 'wait', note: 'wait0 → JVM_MonitorWait → ObjectMonitor::wait' },
+      src: { kind: 'native', cls: 'java.lang.Object', method: 'wait:(J)V', note: 'JVM_MonitorWait → ObjectMonitor::wait' },
       pc: { thread: 'main', klass: 'java/lang/Object', method: 'wait', bci: null, kind: 'native', sym: 'JVM_MonitorWait@libjvm.so' },
       currentThread: 'main',
       threads: th([{ tid: 'main', name: 'main', kind: 'java', state: 'WAITING',
@@ -232,8 +232,8 @@
       mt: { currentClass: 'java/lang/Thread', classes: [{ name: 'java/lang/Thread',
         cp: [{ idx: 298, kind: 'Methodref', text: '#43.#299 // java/lang/Object.wait:(J)V', state: 'resolved' }] }] },
       heap: { used: 2097664, upsert: [threadObj(A(0x1110), 'w1', '1（RUNNABLE）', '0x00007efb8804a000（JavaThread*）')] },
-      what: 'main 停在 wait：状态 WAITING、VM 栈定格在 4 帧（main → join()V → join(J)V → Object.wait），PC 仍写着 bci 72。同一帧里 w1 已到 bci 37 的 return、w2 正在 monitorexit。',
-      why: 'wait 的三件事：释放 t1 监视器、把这条线程挂进 ObjectMonitor 的 _WaitSet、park 到内核 —— 所以从这一帧起 join(J)V 与 Object.wait 两帧的 monitored 位都是**假**（面板上不再画"持有监视器"），这正是 wait 与 sleep 的区别。"线程不跑"不等于"栈消失"—— 这一摞帧连同局部表与操作数栈一起冻在原地，醒来后从 bci 75 的 goto 63 接着走（那时才重新拿回监视器，见帧 274）。这正是"栈是线程私有的"另一半证据：私有的东西连冻结都冻得整整齐齐。',
+      what: 'main 正在 native Object.wait 中等待，没有 Java BCI。72 是调用方 Thread.join(long) 的 wait 调用点。w1 即将 return，w2 已释放锁，位于 BCI 23。',
+      why: 'Object.wait 释放 t1 的监视器。等待结束并重新获得它后，join(long) 才能从 BCI 75 继续。',
       next: 'w1 的 run() 返回 → VM 调 Thread.exit()：JavaThread::exit 之前那段清场。',
       cite: 'sources.js java.lang.Thread methods["join:(J)V"] 的 63/64/67/70/71/72/75（isAlive 循环里 wait(0)）+ cp #298 Methodref `#43.#299 // java/lang/Object.wait:(J)V`；jvm.cpp 的 JVM_MonitorWait；JVMS JLS §17.2.1 Wait',
       // 本帧不给 evidence：facts.threads.note 明写 atMulti=null，Multi 那次运行没有任何一次外部
@@ -287,17 +287,18 @@
     },
     // ── 275 阶段收尾：counter 上屏 ──
     {
+      mode: '合并说明',
       scene: 'multi', phase: 's3-join', tag: 'verified', layer: 'jvms', focus: 'term',
-      src: { kind: 'os', cls: 'Multi', method: 'main', note: 'bci 40–53：join(t2) → getstatic counter → println(I) → return' },
+      src: { kind: 'byte', cls: 'Multi', method: 'main', bci: 53, expect: 'return' },
       pc: { thread: 'main', klass: 'Multi', method: 'main', bci: 53, kind: 'java' },
       currentThread: 'main',
       threads: th([mainT('RUNNABLE', [mainFrame(53, [], null)])].concat(IDLE)),
       mt: { classes: [{ name: 'Multi', cp: [{ idx: 32, kind: 'Fieldref', text: '#33.#34 // Multi.counter:I', state: 'resolved', value: '6' },
         { idx: 38, kind: 'Methodref', text: '#39.#40 // java/io/PrintStream.println:(I)V', state: 'resolved' }] }] },
       term: { put: '6\n' },
-      what: 'S3 终点：main 把剩下的路一次走完 —— 40/41 join(t2)、44 getstatic #26（System.out）、47 getstatic #32（counter=6）、50 invokevirtual #38 println(I)、53 return；控制台出现 `6`。',
-      why: '6 = 每线程 3 轮 × 2 条线程，一次丢更新都没有 —— 与 s3-inter 最后一帧的"若无锁"对照（那时会是 3 或更低）互为镜像。t2 的 join 也走同一条 wait 路径，只是那次 w2 已经先跑完，isAlive 直接为假、一次都不必挂起。',
-      next: '阶段 s3-safep：GC 安全点怎么让所有线程在同一处停住（只讲机制，不真回收）。',
+      what: '两个 worker 都已结束。main 已输出 6，停在 BCI 53 的 return 执行前。',
+      why: '两个线程各完成三次受锁保护的自增。join 返回后 main 能看到这六次更新。',
+      next: '保留 main 的栈帧，在返回前演示一次安全点根扫描。',
       cite: 'sources.js Multi.java methods["main"] 的 40..53（44: getstatic #26 / 47: getstatic #32 / 50: invokevirtual #38 / 53: return）+ cp #26/#32/#38；实测输出 java Multi = 6（V11 场景末帧文本抽查）',
       evidence: { cmd: 'java -Xms64m -Xmx64m Multi', out: ['6'] }
     }
